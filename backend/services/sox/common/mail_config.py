@@ -259,3 +259,24 @@ def c7_notice() -> dict:
         # (útil para pruebas con correos cambiados a mano). Por defecto true.
         "sincronizar_contactos_ldap": data.get("sincronizar_contactos_ldap", True) is not False,
     }
+
+
+def c7_closure() -> dict:
+    """Aviso de cierre (Control 7): el gerente terminó de validar sus VPN (controles.7.cierre_gerente).
+
+    Va a los destinatarios fijos (p. ej. jefatura de Ciberseguridad) con el PDF de decisiones.
+    No envía nada si falta el bloque o si "activo" no es true. Con modo_prueba.activo=true va solo
+    a los destinatarios de prueba con asunto [PRUEBA].
+    """
+    data = control(7).get("cierre_gerente") or {}
+    test = data.get("modo_prueba") or {}
+    return {
+        "activo": data.get("activo") is True,
+        "destinatarios": _dedupe(_list(data.get("destinatarios"))),
+        "copias": _dedupe(_list(data.get("copias"))),
+        "modo_prueba": bool(test.get("activo")) and bool(_list(test.get("destinatarios"))),
+        "destinatarios_prueba": _dedupe(_list(test.get("destinatarios"))),
+        "asunto": data.get("asunto"),
+        "asunto_actualizacion": data.get("asunto_actualizacion"),
+        "cuerpo": data.get("cuerpo"),
+    }
