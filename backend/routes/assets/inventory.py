@@ -137,13 +137,26 @@ def get_inventory(
     try:
         # Total y desglose por infraestructura con los mismos filtros, en una sola consulta.
         infra = "UPPER(TRIM(COALESCE(infraestructura, '')))"
+        estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
+        groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
+                  "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
+        # Mismas reglas que los filtros de Estado EOS (genérico y 2099-12-31 no cuentan como vigentes).
+        metrics = {
+            "activos": f"{estado_col} LIKE 'ACTIVO%'",
+            "inactivos": f"{estado_col} LIKE 'INACTIVO%'",
+            "eos_vigentes": f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')",
+            "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
+        }
+        columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]
+        columns += [f"COUNT(*) FILTER (WHERE ({cond}) AND {metric_cond}) AS {group}_{metric}"
+                    for group, cond in groups.items() for metric, metric_cond in metrics.items()]
         counts = db.execute(text(f"""
-            SELECT COUNT(*) AS total,
-                   COUNT(*) FILTER (WHERE {infra} LIKE 'F_SIC%') AS fisico,
-                   COUNT(*) FILTER (WHERE {infra} LIKE '%VIRTUAL%') AS virtual,
-                   COUNT(*) FILTER (WHERE {infra} LIKE '%CLOUD%') AS cloud
+            SELECT {", ".join(columns)}
             FROM {TABLE}{where_sql}
         """), params).mappings().first() or {}
+
+        def _detail(group):
+            return {metric: int(counts.get(f"{group}_{metric}") or 0) for metric in metrics}
         total = int(counts.get("total") or 0)
         rows = db.execute(
             text(f"""
@@ -169,6 +182,9 @@ def get_inventory(
                 "fisico": int(counts.get("fisico") or 0),
                 "virtual": int(counts.get("virtual") or 0),
                 "suscripciones": int(counts.get("cloud") or 0),
+                # Activos, inactivos, EOS vigentes y vencidos de cada tarjeta.
+                "detalle": {"total": _detail("total"), "fisico": _detail("fisico"),
+                            "virtual": _detail("virtual"), "suscripciones": _detail("cloud")},
             },
         }
     except SQLAlchemyError as exc:
