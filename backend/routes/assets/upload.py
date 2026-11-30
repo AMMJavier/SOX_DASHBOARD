@@ -273,6 +273,9 @@ def validate_row(raw_row):
                 "activo/vigente": "Activo/Vigente",
                 "inactivo/no vigente": "Inactivo/No Vigente",
                 "averiado": "Averiado",
+                # Error de tipeo frecuente en el Excel.
+                "obsoluto/no vigente": "Obsoleto/No Vigente",
+                "obsoluto/vigente": "Obsoleto/Vigente",
             }
             value = estados.get(value.casefold(), value.title())
         elif key in (

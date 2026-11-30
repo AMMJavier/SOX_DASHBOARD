@@ -148,8 +148,10 @@ def get_inventory(
             "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
         }
         # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
-        # otros estados (vacío, en bodega, etc.) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
-        metrics["otros_estados"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']})"
+        # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
+        metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
+        # Obsoleto/No Vigente, Obsoleto/Vigente, Obsoletos y cualquier otro estado.
+        metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
         metrics["eos_sin_definir"] = f"NOT ({metrics['eos_vigentes']} OR {metrics['eos_vencidos']})"
         columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]
         columns += [f"COUNT(*) FILTER (WHERE ({cond}) AND {metric_cond}) AS {group}_{metric}"
