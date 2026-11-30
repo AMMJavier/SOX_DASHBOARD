@@ -29,19 +29,41 @@ def _serialize(row) -> dict:
     return result
 
 
+# Orden de los filtros en cascada: cada lista solo muestra los valores que existen
+# con los filtros anteriores ya elegidos (Plataforma -> Tipo -> Ciudad -> Localidad).
+OPTION_FIELDS = ("plataforma", "tipo", "ciudad", "localidad")
+
+
 @router.get("/inventory/options")
-def inventory_options(db: Session = Depends(get_assets_db)):
-    """Valores reales de la base, sin depender de la página actual."""
+def inventory_options(
+    plataforma: Optional[str] = Query(default=None, max_length=200),
+    tipo: Optional[str] = Query(default=None, max_length=200),
+    ciudad: Optional[str] = Query(default=None, max_length=200),
+    db: Session = Depends(get_assets_db),
+):
+    """Valores reales de la base, sin depender de la página actual.
+
+    Sin filtros devuelve todos los valores. Con plataforma (y/o tipo, ciudad) devuelve
+    solo los tipos, ciudades y localidades asociados a lo ya elegido.
+    """
+    chosen = {"plataforma": plataforma, "tipo": tipo, "ciudad": ciudad}
     try:
         options = {}
-        for field in ("plataforma", "tipo", "ciudad", "localidad"):
+        for index, field in enumerate(OPTION_FIELDS):
             # En PostgreSQL '' no es NULL (en Oracle sí): excluir ambos.
+            conditions = [f"NULLIF(TRIM({field}), '') IS NOT NULL"]
+            params = {}
+            for parent in OPTION_FIELDS[:index]:
+                value = (chosen.get(parent) or "").strip()
+                if value:
+                    conditions.append(f"UPPER(TRIM({parent})) = UPPER(:{parent})")
+                    params[parent] = value
             rows = db.execute(text(f"""
                 SELECT DISTINCT TRIM({field}) AS valor
                 FROM {TABLE}
-                WHERE NULLIF(TRIM({field}), '') IS NOT NULL
+                WHERE {" AND ".join(conditions)}
                 ORDER BY valor
-            """)).scalars().all()
+            """), params).scalars().all()
             options[field] = [value for value in rows if value]
         return options
     except SQLAlchemyError as exc:
@@ -115,13 +137,32 @@ def get_inventory(
     try:
         # Total y desglose por infraestructura con los mismos filtros, en una sola consulta.
         infra = "UPPER(TRIM(COALESCE(infraestructura, '')))"
+        estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
+        groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
+                  "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
+        # Mismas reglas que los filtros de Estado EOS (genérico y 2099-12-31 no cuentan como vigentes).
+        metrics = {
+            "activos": f"{estado_col} LIKE 'ACTIVO%'",
+            "inactivos": f"{estado_col} LIKE 'INACTIVO%'",
+            "eos_vigentes": f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')",
+            "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
+        }
+        # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
+        # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
+        metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
+        # Obsoleto/No Vigente, Obsoleto/Vigente, Obsoletos y cualquier otro estado.
+        metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
+        metrics["eos_sin_definir"] = f"NOT ({metrics['eos_vigentes']} OR {metrics['eos_vencidos']})"
+        columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]
+        columns += [f"COUNT(*) FILTER (WHERE ({cond}) AND {metric_cond}) AS {group}_{metric}"
+                    for group, cond in groups.items() for metric, metric_cond in metrics.items()]
         counts = db.execute(text(f"""
-            SELECT COUNT(*) AS total,
-                   COUNT(*) FILTER (WHERE {infra} LIKE 'F_SIC%') AS fisico,
-                   COUNT(*) FILTER (WHERE {infra} LIKE '%VIRTUAL%') AS virtual,
-                   COUNT(*) FILTER (WHERE {infra} LIKE '%CLOUD%') AS cloud
+            SELECT {", ".join(columns)}
             FROM {TABLE}{where_sql}
         """), params).mappings().first() or {}
+
+        def _detail(group):
+            return {metric: int(counts.get(f"{group}_{metric}") or 0) for metric in metrics}
         total = int(counts.get("total") or 0)
         rows = db.execute(
             text(f"""
@@ -147,6 +188,9 @@ def get_inventory(
                 "fisico": int(counts.get("fisico") or 0),
                 "virtual": int(counts.get("virtual") or 0),
                 "suscripciones": int(counts.get("cloud") or 0),
+                # Activos, inactivos, EOS vigentes y vencidos de cada tarjeta.
+                "detalle": {"total": _detail("total"), "fisico": _detail("fisico"),
+                            "virtual": _detail("virtual"), "suscripciones": _detail("cloud")},
             },
         }
     except SQLAlchemyError as exc:

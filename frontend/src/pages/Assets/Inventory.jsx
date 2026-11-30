@@ -49,6 +49,17 @@ const FIELDS = [
 ];
 
 const PAGE_SIZE = 20;
+// Desglose bajo cada tarjeta del resumen: [clave del backend, etiqueta, color].
+// Columna izquierda (estado) y columna derecha (EOS): cada columna suma el total de la tarjeta.
+const SUMMARY_DETAIL = [
+  ["activos", "Activos", "bg-green-500"],
+  ["inactivos", "Inactivos", "bg-slate-400"],
+  ["obsoletos", "Obsoletos", "bg-amber-400"],
+  ["retirados", "Retirados", "bg-purple-400"],
+  ["eos_vigentes", "EOS vigentes", "bg-blue-500"],
+  ["eos_vencidos", "EOS vencidos", "bg-red-500"],
+  ["eos_sin_definir", "EOS sin definir", "bg-slate-300"],
+];
 const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
@@ -78,13 +89,27 @@ export default function Inventory() {
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
 
+  // Filtros en cascada: Plataforma -> Tipo -> Ciudad -> Localidad. Cada lista se recarga
+  // con lo ya elegido arriba; sin plataforma se muestran todos los valores.
   useEffect(() => {
     let active = true;
     async function loadOptions() {
       try {
-        const data = await getInventoryOptions();
-        if (active) setOptions({
+        const data = await getInventoryOptions({
+          plataforma: filters.plataforma, tipo: filters.tipo, ciudad: filters.ciudad,
+        });
+        if (!active) return;
+        const next = {
           plataforma: data.plataforma ?? [], tipo: data.tipo ?? [], ciudad: data.ciudad ?? [], localidad: data.localidad ?? [],
+        };
+        setOptions(next);
+        // Si un valor elegido ya no existe con el nuevo filtro, se limpia.
+        setFilters((current) => {
+          const cleaned = { ...current };
+          ["tipo", "ciudad", "localidad"].forEach((key) => {
+            if (cleaned[key] && !next[key].some((value) => value.toUpperCase() === cleaned[key].toUpperCase())) cleaned[key] = "";
+          });
+          return ["tipo", "ciudad", "localidad"].some((key) => cleaned[key] !== current[key]) ? cleaned : current;
         });
       } catch (err) {
         if (active) setError(err.message || "No se pudieron cargar las opciones de filtros.");
@@ -92,7 +117,7 @@ export default function Inventory() {
     }
     loadOptions();
     return () => { active = false; };
-  }, [refresh]);
+  }, [filters.plataforma, filters.tipo, filters.ciudad, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -245,11 +270,11 @@ export default function Inventory() {
       {/* Inventario total y su desglose por infraestructura (siguen los filtros aplicados). */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { label: "Inventario total", value: total, icon: Database, color: "bg-blue-600" },
-          { label: "Hardware Físico", value: summary?.fisico, icon: HardDrive, color: "bg-emerald-600" },
-          { label: "Hardware Virtual", value: summary?.virtual, icon: Layers, color: "bg-violet-600" },
-          { label: "Suscripciones", value: summary?.suscripciones, icon: Cloud, color: "bg-sky-500" },
-        ].map(({ label, value, icon: Icon, color }) => (
+          { label: "Inventario total", value: total, key: "total", icon: Database, color: "bg-blue-600" },
+          { label: "Hardware Físico", value: summary?.fisico, key: "fisico", icon: HardDrive, color: "bg-emerald-600" },
+          { label: "Hardware Virtual", value: summary?.virtual, key: "virtual", icon: Layers, color: "bg-violet-600" },
+          { label: "Suscripciones", value: summary?.suscripciones, key: "suscripciones", icon: Cloud, color: "bg-sky-500" },
+        ].map(({ label, value, key, icon: Icon, color }) => (
           <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-full ${color} text-white`}>
               <Icon size={24} />
@@ -258,6 +283,17 @@ export default function Inventory() {
             <p className="mt-1 text-3xl font-bold text-slate-900">
               {value == null ? "—" : Number(value).toLocaleString("es-EC")}
             </p>
+            {/* Desglose de la tarjeta: estado del equipo y vigencia del EOS. */}
+            <dl className="mt-4 grid grid-flow-col grid-cols-2 grid-rows-4 gap-2 border-t border-slate-100 pt-3 text-xs">
+              {SUMMARY_DETAIL.map(([metric, text, dot]) => (
+                <div key={metric} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                  <dt className="flex items-center gap-1.5 text-slate-500"><span className={`h-2 w-2 rounded-full ${dot}`} />{text}</dt>
+                  <dd className="font-bold text-slate-900">
+                    {summary?.detalle?.[key]?.[metric] == null ? "—" : Number(summary.detalle[key][metric]).toLocaleString("es-EC")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
         ))}
       </div>
