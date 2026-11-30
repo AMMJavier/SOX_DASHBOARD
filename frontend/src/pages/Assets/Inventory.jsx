@@ -50,11 +50,14 @@ const FIELDS = [
 
 const PAGE_SIZE = 20;
 // Desglose bajo cada tarjeta del resumen: [clave del backend, etiqueta, color].
+// Columna izquierda (estado) y columna derecha (EOS): cada columna suma el total de la tarjeta.
 const SUMMARY_DETAIL = [
   ["activos", "Activos", "bg-green-500"],
   ["inactivos", "Inactivos", "bg-slate-400"],
+  ["otros_estados", "Otros estados", "bg-amber-400"],
   ["eos_vigentes", "EOS vigentes", "bg-blue-500"],
   ["eos_vencidos", "EOS vencidos", "bg-red-500"],
+  ["eos_sin_definir", "EOS sin definir", "bg-slate-300"],
 ];
 const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", eos: "" };
 
@@ -280,7 +283,7 @@ export default function Inventory() {
               {value == null ? "—" : Number(value).toLocaleString("es-EC")}
             </p>
             {/* Desglose de la tarjeta: estado del equipo y vigencia del EOS. */}
-            <dl className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+            <dl className="mt-4 grid grid-flow-col grid-cols-2 grid-rows-3 gap-2 border-t border-slate-100 pt-3 text-xs">
               {SUMMARY_DETAIL.map(([metric, text, dot]) => (
                 <div key={metric} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
                   <dt className="flex items-center gap-1.5 text-slate-500"><span className={`h-2 w-2 rounded-full ${dot}`} />{text}</dt>
