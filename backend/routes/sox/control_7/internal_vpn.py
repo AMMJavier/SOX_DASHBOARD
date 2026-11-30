@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from auth.dependencies import get_current_user
 from database.oracle_database import get_oracle_db
 from models import Usuario
+from services.sox.control_7 import closure_notice
 from services.sox.control_7 import internal_notifications as notices
 from services.sox.control_7 import internal_vpn as service
 
@@ -46,16 +47,21 @@ def my_internal_accounts(db: Session = Depends(get_oracle_db), current: Usuario 
 
 
 @router.patch("/internas/confirm-all")
-def confirm_all_internal(payload: InternalConfirmAll, db: Session = Depends(get_oracle_db),
-                         current: Usuario = Depends(get_current_user)):
-    return service.confirm_all(db, items=payload.validations, user=current)
+def confirm_all_internal(payload: InternalConfirmAll, background: BackgroundTasks,
+                         db: Session = Depends(get_oracle_db), current: Usuario = Depends(get_current_user)):
+    result = service.confirm_all(db, items=payload.validations, user=current)
+    # Si el gerente ya respondió todas sus VPN: aviso de cierre con PDF (en segundo plano).
+    background.add_task(closure_notice.run_after_save, "internas", result["guardadas"], current.id, current.username)
+    return result
 
 
 @router.patch("/internas/{item_id}")
-def decide_internal(item_id: int, payload: InternalDecision, db: Session = Depends(get_oracle_db),
-                    current: Usuario = Depends(get_current_user)):
-    return service.decide(db, item_id=item_id, decision=payload.decision, observation=payload.observation,
-                          user=current)
+def decide_internal(item_id: int, payload: InternalDecision, background: BackgroundTasks,
+                    db: Session = Depends(get_oracle_db), current: Usuario = Depends(get_current_user)):
+    result = service.decide(db, item_id=item_id, decision=payload.decision, observation=payload.observation,
+                            user=current)
+    background.add_task(closure_notice.run_after_save, "internas", [item_id], current.id, current.username)
+    return result
 
 
 @router.get("/campaign/internas")

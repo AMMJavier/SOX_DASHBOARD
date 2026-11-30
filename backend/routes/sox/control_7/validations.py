@@ -1,12 +1,13 @@
 from typing import List, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth.dependencies import get_current_user
 from database.oracle_connection import OracleConnection
 from models import Usuario
+from services.sox.control_7 import closure_notice
 from services.sox.control_7.decision_rules import (
     DECISIONS, REPORTED_SQL, confirmation_for, is_answered, is_confirmed, is_reported, manager_key, normalize,
 )
@@ -210,7 +211,8 @@ def get_validations_by_manager(manager: str, current: Usuario = Depends(get_curr
 # ---------------------------------------------------------------- decisiones
 
 @router.patch("/validations/confirm-all")
-def confirm_all_validations(request: ValidationConfirmAllRequest, current: Usuario = Depends(get_current_user)):
+def confirm_all_validations(request: ValidationConfirmAllRequest, background: BackgroundTasks,
+                            current: Usuario = Depends(get_current_user)):
     if not request.validations:
         raise HTTPException(422, "No hay VPN para guardar")
     # Se valida todo antes de escribir: o se guarda el lote completo o nada.
@@ -228,6 +230,8 @@ def confirm_all_validations(request: ValidationConfirmAllRequest, current: Usuar
             target = saved if result is None else skipped if result == "omitida" else missing
             target.append(uid)
         connection.commit()
+        # Si el gerente ya respondió todas sus VPN: aviso de cierre con PDF (en segundo plano).
+        background.add_task(closure_notice.run_after_save, "externas", saved, current.id, current.username)
         print(f"[SOX C7 EXTERNAS] GUARDADO MASIVO | {current.username}: {len(saved)} guardadas, "
               f"{len(skipped)} ya respondidas, {len(missing)} no encontradas", flush=True)
         return {"ok": True, "mensaje": "Validaciones guardadas", "total_recibidos": len(items),
@@ -246,7 +250,8 @@ def confirm_all_validations(request: ValidationConfirmAllRequest, current: Usuar
 
 
 @router.patch("/validations/{checkpoint_uid}")
-def update_validation(checkpoint_uid: str, data: ValidationConfirmItem, current: Usuario = Depends(get_current_user)):
+def update_validation(checkpoint_uid: str, data: ValidationConfirmItem, background: BackgroundTasks,
+                      current: Usuario = Depends(get_current_user)):
     estado, observation = _clean(data.decision, data.observation)
     oracle = OracleConnection()
     connection = None
@@ -261,6 +266,7 @@ def update_validation(checkpoint_uid: str, data: ValidationConfirmItem, current:
         if result == "omitida":
             raise HTTPException(409, "Esta VPN ya fue validada y no se puede cambiar")
         connection.commit()
+        background.add_task(closure_notice.run_after_save, "externas", [checkpoint_uid], current.id, current.username)
         return {"message": "Validación guardada", "checkpoint_uid": checkpoint_uid,
                 "confirmacion": confirmation_for(estado)}
     except HTTPException:

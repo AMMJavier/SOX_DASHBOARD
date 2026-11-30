@@ -283,6 +283,36 @@
           "Saludos cordiales,",
           "CIBERSEGURIDAD OPERATIVA Y REDES • INFRAESTRUCTURA TI"
         ]
+      },
+      "cierre_gerente": {
+        "_info": "Aviso de CIERRE: cuando un gerente termina de responder TODAS sus VPN (externas e internas) se envía automáticamente un correo a 'destinatarios' con un PDF de sus decisiones como evidencia. Las reportadas (Otro / No pertenece) se resaltan para asignarles el gerente correcto. Si luego se le agregan VPN nuevas y las vuelve a completar, sale otro correo con 'asunto_actualizacion'.",
+        "_variables": "{gerente} {campana} {fecha} {aviso} {resumen} {reportadas}",
+        "activo": false,
+        "destinatarios": [],
+        "copias": [],
+        "modo_prueba": {
+          "_info": "Con activo=true el aviso de cierre NO va a 'destinatarios': va solo a estas direcciones con asunto [PRUEBA].",
+          "activo": true,
+          "destinatarios": []
+        },
+        "asunto": "Control SOX VPN - {gerente} completó la validación de sus VPN",
+        "asunto_actualizacion": "Actualización: VPN nuevas agregadas - {gerente} completó la validación de sus VPN",
+        "cuerpo": [
+          "Estimados,",
+          "",
+          "{aviso}",
+          "",
+          "Campaña: {campana}",
+          "Gerente: {gerente}",
+          "Fecha: {fecha}",
+          "",
+          "{resumen}",
+          "{reportadas}",
+          "Se adjunta el PDF con el detalle de cada decisión como evidencia.",
+          "",
+          "Saludos cordiales,",
+          "SOX Dashboard"
+        ]
       }
     }
   }
