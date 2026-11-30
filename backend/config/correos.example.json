@@ -285,7 +285,7 @@
         ]
       },
       "cierre_gerente": {
-        "_info": "Aviso de CIERRE: cuando un gerente termina de responder TODAS sus VPN (externas e internas) se envía automáticamente un correo a 'destinatarios' con un PDF de sus decisiones como evidencia. Las reportadas (Otro / No pertenece) se resaltan para asignarles el gerente correcto. Si luego se le agregan VPN nuevas y las vuelve a completar, sale otro correo con 'asunto_actualizacion'.",
+        "_info": "Aviso de CIERRE: cuando un gerente termina de responder TODAS sus VPN (externas e internas) se envía automáticamente un correo a 'destinatarios' con un PDF de sus decisiones como evidencia. Las reportadas como Otro se resaltan para asignarles el gerente correcto. Si luego se le agregan VPN nuevas y las vuelve a completar, sale otro correo con 'asunto_actualizacion'.",
         "_variables": "{gerente} {campana} {fecha} {aviso} {resumen} {reportadas}",
         "activo": false,
         "destinatarios": [],

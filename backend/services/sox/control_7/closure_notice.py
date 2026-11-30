@@ -184,7 +184,7 @@ def _summary(item):
             c = _count(rows)
             detail = f"Mantener: {c['Mantener']} | Eliminar: {c['Eliminar']}"
             if c["reportadas"]:
-                detail += f" | Reportadas (Otro / No pertenece): {c['reportadas']}"
+                detail += f" | Reportadas (Otro): {c['reportadas']}"
             lines.append(f"- {label}: {len(rows)} ({detail})")
     total = len(item["externas"]) + len(item["internas"])
     if item["externas"] and item["internas"]:
@@ -197,7 +197,7 @@ def _reported_block(item):
     rows += [("Interna", r["usuario"] or "", r["nombre"] or "", r) for r in item["internas"] if is_reported(r["estado"])]
     if not rows:
         return ""
-    lines = [f"ATENCIÓN: {len(rows)} VPN reportada(s) por el gerente como Otro / No pertenece.",
+    lines = [f"ATENCIÓN: {len(rows)} VPN reportada(s) por el gerente como Otro.",
              "Quedan pendientes hasta que se les asigne el gerente correcto en la plataforma:"]
     for kind, ident, name, row in rows:
         obs = f" - Observación: {row['observacion']}" if row["observacion"] else ""
@@ -279,7 +279,7 @@ def build_pdf(campaign, item, update, reference):
         story += [table(["Cuenta", "Nombre", "Tipo de acceso", "Decisión", "Observación", "Confirmado por",
                          "Fecha decisión"], rows, [28, 55, 32, 25, 70, 32, 30])]
     story += [Spacer(1, 5 * mm),
-              p("Filas resaltadas: VPN reportadas (Otro / No pertenece), pendientes de asignar al gerente correcto. "
+              p("Filas resaltadas: VPN reportadas como Otro, pendientes de asignar al gerente correcto. "
                 "Documento generado automáticamente por SOX Dashboard a partir de las decisiones registradas "
                 "por el gerente en la plataforma con su cuenta corporativa.", small)]
     doc.build(story)
