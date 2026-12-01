@@ -9,7 +9,7 @@ from database.oracle_connection import OracleConnection
 from models import Usuario
 from services.sox.control_7 import closure_notice
 from services.sox.control_7.decision_rules import (
-    DECISIONS, REPORTED_SQL, confirmation_for, is_answered, is_confirmed, is_reported, manager_key, normalize,
+    DECISIONS, REPORTED_SQL, RETIRED, confirmation_for, is_answered, is_confirmed, is_reported, manager_key, normalize,
 )
 
 router = APIRouter(tags=["SOX - Validation"])
@@ -17,7 +17,7 @@ ADMINS = {"administrador", "desarrollador"}
 
 
 class ValidationConfirmItem(BaseModel):
-    """Decisión del gerente sobre una VPN: Mantener, Eliminar, No pertenece u Otro
+    """Decisión del gerente sobre una VPN: Mantener, Eliminar u Otro
     (Otro exige observación)."""
     decision: str
     observation: Optional[str] = None
@@ -66,9 +66,9 @@ def _check_open(cursor):
 
 
 def _clean(decision, observation):
-    estado = DECISIONS.get(normalize(decision))
+    estado = None if normalize(decision) in RETIRED else DECISIONS.get(normalize(decision))
     if not estado:
-        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar, No pertenece u Otro")
+        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar u Otro")
     observation = (observation or "").strip() or None
     if estado == "Otro" and not observation:
         raise HTTPException(422, "La decisión 'Otro' requiere una observación")

@@ -41,7 +41,7 @@ export default function History() {
     { value: "12", label: "Diciembre" },
   ];
 
-  const statuses = ["Mantener", "Eliminar", "No pertenece", "Otro"];
+  const statuses = ["Mantener", "Eliminar", "Otro"];
 
   // Al abrir: se elige la campaña cerrada más reciente y se muestran sus registros
   // (el dato más actual), sin tener que presionar Buscar.

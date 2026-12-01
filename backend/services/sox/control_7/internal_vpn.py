@@ -14,7 +14,7 @@ import logging
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from services.sox.control_7.decision_rules import confirmation_for, is_answered, is_confirmed, is_reported
+from services.sox.control_7.decision_rules import RETIRED, confirmation_for, is_answered, is_confirmed, is_reported
 
 logger = logging.getLogger(__name__)
 
@@ -425,9 +425,10 @@ def audit_log(db, limit=5000):
 # ---------------------------------------------------------------- decisiones
 
 def _decision(decision, observation):
-    estado = DECISIONS.get(str(decision or "").strip().lower())
+    key = str(decision or "").strip().lower()
+    estado = None if key in RETIRED else DECISIONS.get(key)
     if not estado:
-        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar, No pertenece u Otro")
+        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar u Otro")
     observation = (observation or "").strip()
     if estado == "otro" and not observation:
         raise HTTPException(422, "La decisión 'Otro' requiere una observación")

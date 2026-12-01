@@ -2,7 +2,7 @@
 
 - Mantener / Eliminar: la VPN queda CONFIRMADA (CONFIRMACION = 1) y ya no cambia, aunque se
   actualice la campaña o cambie el gerente en Check Point / Active Directory.
-- No pertenece / Otro: la VPN queda REPORTADA. Sigue PENDIENTE (CONFIRMACION = 0) para que el
+- Otro: la VPN queda REPORTADA ("No pertenece" ya no se acepta; solo se lee en datos antiguos). Sigue PENDIENTE (CONFIRMACION = 0) para que el
   administrador corrija el gerente; al actualizar, si el gerente cambió, vuelve limpia al nuevo.
 - Una VPN confirmada o reportada ya fue respondida: el gerente no puede cambiar la decisión.
 """
@@ -13,6 +13,9 @@ import unicodedata
 
 DECISIONS = {"mantener": "Mantener", "eliminar": "Eliminar", "no pertenece": "No pertenece", "otro": "Otro"}
 REPORTED = ("no pertenece", "otro")
+# Decisiones que ya no se aceptan al guardar ("No pertenece" se reemplazó por "Otro").
+# Se siguen leyendo y mostrando si una VPN antigua quedó guardada así.
+RETIRED = ("no pertenece",)
 # Fragmento SQL (columna ESTADO): la VPN fue reportada por el gerente.
 REPORTED_SQL = "LOWER(TRIM(NVL(ESTADO, 'mantener'))) IN ('no pertenece', 'otro')"
 
