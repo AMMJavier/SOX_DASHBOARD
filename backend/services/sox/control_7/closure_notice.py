@@ -4,7 +4,7 @@ Cuando un gerente guarda decisiones y ya no le queda ninguna VPN sin responder e
 activa, se envía un correo a los destinatarios fijos de correos.json > controles.7.cierre_gerente
 (p. ej. la jefatura de Ciberseguridad) con un PDF de sus decisiones como evidencia.
 
-- "Terminó": todas sus VPN respondidas. Mantener / Eliminar quedan confirmadas; Otro / No pertenece
+- "Terminó": todas sus VPN respondidas. Mantener / Eliminar / Cesante quedan confirmadas; Otro / No pertenece a mi área
   quedan REPORTADAS y el correo las resalta para que se le asigne el gerente correcto.
 - Externas e internas del mismo gerente se unen por su correo (igual que el aviso de apertura).
 - VPN nuevas después (al actualizar la campaña): cuando vuelve a completar todo, sale otro correo
@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from services.sox.common import mail_config
 from services.sox.common import mail_service as mail
 from services.sox.control_7 import notifications as ext
-from services.sox.control_7.decision_rules import DECISIONS, is_answered, is_reported, manager_key, normalize
+from services.sox.control_7.decision_rules import LABELS, decision_key, is_answered, is_reported, manager_key, normalize
 
 _lock = threading.Lock()  # Un cierre a la vez: dos guardados seguidos no compiten por el mismo correo.
 NL = chr(10)
@@ -144,7 +144,7 @@ def _groups(db, externas, internas):
 
 
 def _decision(row):
-    return DECISIONS.get(normalize(row["estado"]), row["estado"] or "")
+    return LABELS.get(decision_key(row["estado"]), row["estado"] or "")
 
 
 def _complete(item):
@@ -160,7 +160,7 @@ def _signature(item):
 
 
 def _count(rows):
-    result = {"Mantener": 0, "Eliminar": 0, "reportadas": 0}
+    result = {"Mantener": 0, "Eliminar": 0, "Cesante": 0, "reportadas": 0}
     for row in rows:
         if is_reported(row["estado"]):
             result["reportadas"] += 1
@@ -183,8 +183,10 @@ def _summary(item):
         if rows:
             c = _count(rows)
             detail = f"Mantener: {c['Mantener']} | Eliminar: {c['Eliminar']}"
+            if c["Cesante"]:
+                detail += f" | Cesante: {c['Cesante']}"
             if c["reportadas"]:
-                detail += f" | Reportadas (Otro): {c['reportadas']}"
+                detail += f" | Reportadas (Otro / No pertenece a mi área): {c['reportadas']}"
             lines.append(f"- {label}: {len(rows)} ({detail})")
     total = len(item["externas"]) + len(item["internas"])
     if item["externas"] and item["internas"]:
@@ -197,7 +199,7 @@ def _reported_block(item):
     rows += [("Interna", r["usuario"] or "", r["nombre"] or "", r) for r in item["internas"] if is_reported(r["estado"])]
     if not rows:
         return ""
-    lines = [f"ATENCIÓN: {len(rows)} VPN reportada(s) por el gerente como Otro.",
+    lines = [f"ATENCIÓN: {len(rows)} VPN reportada(s) por el gerente como Otro / No pertenece a mi área.",
              "Quedan pendientes hasta que se les asigne el gerente correcto en la plataforma:"]
     for kind, ident, name, row in rows:
         obs = f" - Observación: {row['observacion']}" if row["observacion"] else ""
@@ -279,7 +281,7 @@ def build_pdf(campaign, item, update, reference):
         story += [table(["Cuenta", "Nombre", "Tipo de acceso", "Decisión", "Observación", "Confirmado por",
                          "Fecha decisión"], rows, [28, 55, 32, 25, 70, 32, 30])]
     story += [Spacer(1, 5 * mm),
-              p("Filas resaltadas: VPN reportadas como Otro, pendientes de asignar al gerente correcto. "
+              p("Filas resaltadas: VPN reportadas como Otro / No pertenece a mi área, pendientes de asignar al gerente correcto. "
                 "Documento generado automáticamente por SOX Dashboard a partir de las decisiones registradas "
                 "por el gerente en la plataforma con su cuenta corporativa.", small)]
     doc.build(story)

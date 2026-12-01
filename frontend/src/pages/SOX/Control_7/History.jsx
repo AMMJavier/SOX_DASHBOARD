@@ -41,7 +41,7 @@ export default function History() {
     { value: "12", label: "Diciembre" },
   ];
 
-  const statuses = ["Mantener", "Eliminar", "Otro"];
+  const statuses = ["Mantener", "Eliminar", "Cesante", "No pertenece", "Otro"];
 
   // Al abrir: se elige la campaña cerrada más reciente y se muestran sus registros
   // (el dato más actual), sin tener que presionar Buscar.
@@ -232,7 +232,7 @@ const paginatedHistory = filteredHistory.slice(
             <option value="">Todos los estados</option>
             {statuses.map((status) => (
               <option key={status} value={status}>
-                {status}
+                {status === "No pertenece" ? "No pertenece a mi área" : status}
               </option>
             ))}
           </select>

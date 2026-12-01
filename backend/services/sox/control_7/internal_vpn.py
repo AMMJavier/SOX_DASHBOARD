@@ -14,11 +14,11 @@ import logging
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from services.sox.control_7.decision_rules import RETIRED, confirmation_for, is_answered, is_confirmed, is_reported
+from services.sox.control_7.decision_rules import confirmation_for, decision_key, is_answered, is_confirmed, is_reported
 
 logger = logging.getLogger(__name__)
 
-DECISIONS = {"mantener": "mantener", "eliminar": "eliminar", "no pertenece": "no pertenece", "otro": "otro"}
+DECISIONS = {"mantener": "mantener", "eliminar": "eliminar", "cesante": "cesante", "no pertenece": "no pertenece", "otro": "otro"}
 MAX_OBSERVATION = 1000
 
 
@@ -300,7 +300,7 @@ def list_admin(db, *, campaign_id=None, search="", gerente="", estado="", tipo="
     resumen = dict(db.execute(text("""
         SELECT COUNT(*) AS "total", NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO NOT IN ('no pertenece', 'otro') THEN 1 ELSE 0 END), 0) AS "confirmadas",
                NVL(SUM(CASE WHEN GERENTE_USUARIO IS NULL THEN 1 ELSE 0 END), 0) AS "sin_gerente",
-               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO = 'eliminar' THEN 1 ELSE 0 END), 0) AS "eliminar"
+               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO IN ('eliminar', 'cesante') THEN 1 ELSE 0 END), 0) AS "eliminar"
           FROM AUTOM.SOX_C7_VPN_INTERNAS WHERE ID_CAMPANA = :p_camp
     """), {"p_camp": campaign_id}).mappings().first() or {})
     gerentes = _rows(db.execute(text("""
@@ -328,7 +328,7 @@ def dashboard(db, gerente=""):
                NVL(SUM(CASE WHEN GERENTE_USUARIO IS NULL THEN 1 ELSE 0 END), 0) AS "no_owner",
                NVL(SUM(CASE WHEN TIPO_ACCESO = 'RDP' THEN 1 ELSE 0 END), 0) AS "rdp",
                NVL(SUM(CASE WHEN TIPO_ACCESO = 'APLICACIONES' THEN 1 ELSE 0 END), 0) AS "aplicaciones",
-               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO = 'eliminar' THEN 1 ELSE 0 END), 0) AS "eliminar"
+               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO IN ('eliminar', 'cesante') THEN 1 ELSE 0 END), 0) AS "eliminar"
           FROM AUTOM.SOX_C7_VPN_INTERNAS WHERE ID_CAMPANA = :p_camp{extra}
     """), params).mappings().first() or {})
     kpis = {k: int(v or 0) for k, v in kpis.items()}
@@ -425,10 +425,9 @@ def audit_log(db, limit=5000):
 # ---------------------------------------------------------------- decisiones
 
 def _decision(decision, observation):
-    key = str(decision or "").strip().lower()
-    estado = None if key in RETIRED else DECISIONS.get(key)
+    estado = DECISIONS.get(decision_key(decision))
     if not estado:
-        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar u Otro")
+        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar, Cesante, No pertenece a mi área u Otro")
     observation = (observation or "").strip()
     if estado == "otro" and not observation:
         raise HTTPException(422, "La decisión 'Otro' requiere una observación")

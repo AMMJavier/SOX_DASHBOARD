@@ -699,6 +699,9 @@ def get_validation_filters():
                     WHEN UPPER(TRIM(ESTADO)) = 'OTRO'
                         THEN 'Otro'
 
+                    WHEN UPPER(TRIM(ESTADO)) = 'CESANTE'
+                        THEN 'Cesante'
+
                     WHEN UPPER(TRIM(ESTADO)) = 'NO PERTENECE'
                         THEN 'No pertenece'
 

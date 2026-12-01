@@ -9,7 +9,7 @@ from database.oracle_connection import OracleConnection
 from models import Usuario
 from services.sox.control_7 import closure_notice
 from services.sox.control_7.decision_rules import (
-    DECISIONS, REPORTED_SQL, RETIRED, confirmation_for, is_answered, is_confirmed, is_reported, manager_key, normalize,
+    DECISIONS, REPORTED_SQL, decision_key, label, confirmation_for, is_answered, is_confirmed, is_reported, manager_key,
 )
 
 router = APIRouter(tags=["SOX - Validation"])
@@ -17,8 +17,8 @@ ADMINS = {"administrador", "desarrollador"}
 
 
 class ValidationConfirmItem(BaseModel):
-    """Decisión del gerente sobre una VPN: Mantener, Eliminar u Otro
-    (Otro exige observación)."""
+    """Decisión del gerente sobre una VPN: Mantener, Eliminar, Cesante,
+    No pertenece a mi área u Otro (Otro exige observación)."""
     decision: str
     observation: Optional[str] = None
 
@@ -66,9 +66,9 @@ def _check_open(cursor):
 
 
 def _clean(decision, observation):
-    estado = None if normalize(decision) in RETIRED else DECISIONS.get(normalize(decision))
+    estado = DECISIONS.get(decision_key(decision))
     if not estado:
-        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar u Otro")
+        raise HTTPException(422, "Decisión inválida: Mantener, Eliminar, Cesante, No pertenece a mi área u Otro")
     observation = (observation or "").strip() or None
     if estado == "Otro" and not observation:
         raise HTTPException(422, "La decisión 'Otro' requiere una observación")
@@ -95,11 +95,11 @@ def _item(row, deadline):
         "req": row["req"],
         "solicitante": row["solicitante"],
         "manager": row["gerente"],
-        "decision": DECISIONS.get(normalize(row["estado"]), ""),
+        "decision": label(row["estado"]),
         "observation": row["observacion"] or "",
-        # 1 = confirmada (Mantener / Eliminar); 0 = pendiente.
+        # 1 = confirmada (Mantener / Eliminar / Cesante); 0 = pendiente.
         "confirmed": 1 if is_confirmed(row["estado"], row["confirmacion"]) else 0,
-        # Otro / No pertenece: pendiente hasta que el administrador corrija el gerente.
+        # Otro / No pertenece a mi área: pendiente hasta que el administrador corrija el gerente.
         "reported": is_reported(row["estado"]),
         "fecha_almacenado": row["fecha_almacenado"].strftime("%d-%b-%Y") if row["fecha_almacenado"] else "",
         "fecha_limite": deadline.strftime("%d-%b-%Y") if deadline else "",

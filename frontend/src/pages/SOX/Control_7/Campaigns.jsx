@@ -11,10 +11,10 @@ import { getCampaignValidations } from "../../../services/sox/control_7/campaign
 import CampaignNotifications from "../../../components/SOX/control_7/CampaignNotifications";
 
 // Mismo formato que la campaña de VPN internas: Estado (semáforo) y Decisión por separado.
-const DECISION_LABEL = { mantener: "Mantener", eliminar: "Eliminar", "no pertenece": "No pertenece", otro: "Otro" };
+const DECISION_LABEL = { mantener: "Mantener", eliminar: "Eliminar", cesante: "Cesante", "no pertenece": "No pertenece a mi área", otro: "Otro" };
 const decisionKey = (item) => String(item.status || "").trim().toLowerCase();
 const isReported = (item) => ["otro", "no pertenece"].includes(decisionKey(item));
-/** El gerente ya respondió: confirmada, o reportada (Otro / No pertenece, que sigue pendiente). */
+/** El gerente ya respondió: confirmada, o reportada (Otro / No pertenece a mi área, que sigue pendiente). */
 const hasDecision = (item) => item.confirmed === 1 || isReported(item);
 const STATUSES = ["Pendiente", "Confirmado", "Vencido", "Sin Responsable"];
 export default function Campaigns() {
@@ -188,7 +188,7 @@ return (
         </select>
         <select value={selectedDecision} onChange={resetPage(setSelectedDecision)} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
           <option value="">Todas las decisiones</option>
-          {Object.entries(DECISION_LABEL).filter(([v]) => v !== "no pertenece").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {Object.entries(DECISION_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
 

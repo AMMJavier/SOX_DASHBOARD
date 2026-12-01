@@ -46,7 +46,7 @@ function Progress({ label, data }) {
     <div className="flex justify-between gap-3"><span className="text-slate-600">{label}</span>
       <span className="font-semibold">{data.confirmadas} / {data.total} confirmadas ({pct}%)</span></div>
     <div className="mt-1.5 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${pct}%` }}/></div>
-    <p className="mt-1 text-xs text-slate-500">{data.pendientes} por validar{data.reportadas ? ` · ${data.reportadas} en revisión (Otro)` : ""}
+    <p className="mt-1 text-xs text-slate-500">{data.pendientes} por validar{data.reportadas ? ` · ${data.reportadas} en revisión (Otro / No pertenece a mi área)` : ""}
       {" · "}gerentes notificados: <b>{data.gerentes_notificados} de {data.gerentes}</b></p>
   </div>;
 }

@@ -131,7 +131,7 @@ export default function InternalCampaign() {
             <option value="">Todos los estados</option>{["Pendiente", "Confirmado", "Vencido", "Sin Responsable"].map((s) => <option key={s}>{s}</option>)}
           </select>
           <select value={decision} onChange={resetPage(setDecision)} className={SELECT}>
-            <option value="">Todas las decisiones</option>{Object.entries(DECISION_LABEL).filter(([v]) => v !== "no pertenece").map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            <option value="">Todas las decisiones</option>{Object.entries(DECISION_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           <select value={access} onChange={resetPage(setAccess)} className={SELECT}>
             <option value="">Todos los accesos</option><option value="RDP">RDP</option><option value="APLICACIONES">Aplicaciones</option>

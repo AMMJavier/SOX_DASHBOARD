@@ -1,5 +1,5 @@
 import { AlertTriangle, Save, X } from "lucide-react";
-import { SCOPES } from "./vpnRows";
+import { REPORTED, SCOPES, statusFor } from "./vpnRows";
 
 /** Aviso antes del guardado masivo: qué cuadro se guarda y cuál falta validar. */
 export default function SaveAllModal({ plan, touchedAny, busy, onClose, onConfirm, titles = SCOPES }) {
@@ -38,7 +38,7 @@ export default function SaveAllModal({ plan, touchedAny, busy, onClose, onConfir
             {titles[m.key].title}: {m.count} sin decisión elegida; quedarán pendientes.</p>)}
 
           {canSave && reported > 0 && <p className="rounded-lg bg-slate-50 p-3">
-            {reported} con <b>Otro</b> quedarán pendientes hasta que el administrador las revise.</p>}
+            {reported} con <b>Otro</b> o <b>No pertenece a mi área</b> quedarán pendientes hasta que el administrador las revise.</p>}
           {canSave && <p className="rounded-lg bg-red-50 p-3 font-semibold text-red-700">Una vez guardadas, las decisiones no se pueden cambiar. Revise antes de confirmar.</p>}
         </div>
 
@@ -69,7 +69,7 @@ export function SaveOneModal({ row, scopeTitle, busy, onClose, onConfirm }) {
             <dt className="font-semibold text-slate-500">Decisión</dt><dd className="font-bold">{row.decision}</dd>
             {row.decision === "Otro" && <><dt className="font-semibold text-slate-500">Observación</dt><dd>{row.observation}</dd></>}
           </dl>
-          {row.decision === "Otro" && <p>La VPN quedará <b>pendiente</b> hasta que el administrador la revise.</p>}
+          {statusFor(row.decision) === REPORTED && <p>La VPN quedará <b>pendiente</b> hasta que el administrador la revise.</p>}
           <p className="rounded-lg bg-red-50 p-3 font-semibold text-red-700">Una vez guardada, la decisión no se puede cambiar.</p>
         </div>
         <div className="mt-6 flex justify-end gap-3">

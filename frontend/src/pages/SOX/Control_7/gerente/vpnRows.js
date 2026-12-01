@@ -1,19 +1,20 @@
 /** Filas comunes del panel del gerente: VPN externas (Check Point) e internas (LDAP). */
 
-// Opciones del gerente. "No pertenece" ya no se ofrece; solo se muestra si una VPN ya se guardó así.
-export const DECISIONS = ["Mantener", "Eliminar", "Otro"];
+// Opciones del gerente. Cesante = el usuario ya no trabaja en la empresa (se confirma como Eliminar).
+export const NOT_MINE = "No pertenece a mi área";
+export const DECISIONS = ["Mantener", "Eliminar", "Cesante", NOT_MINE, "Otro"];
 export const CONFIRMED = "confirmada";
-export const REPORTED = "reportada"; // Otro / No pertenece: pendiente, en manos del administrador
+export const REPORTED = "reportada"; // Otro / No pertenece a mi área: pendiente, en manos del administrador
 export const PENDING = "pendiente";
 export const SCOPES = {
   externas: { title: "VPN externas", lower: "VPN externas" },
   internas: { title: "VPN internas", lower: "VPN internas" },
 };
 
-const INTERNAL_LABEL = { mantener: "Mantener", eliminar: "Eliminar", "no pertenece": "No pertenece", otro: "Otro" };
+const INTERNAL_LABEL = { mantener: "Mantener", eliminar: "Eliminar", cesante: "Cesante", "no pertenece": "No pertenece a mi área", otro: "Otro" };
 
 /** Estado con el que queda una fila según la decisión guardada. */
-export const statusFor = (decision) => (["Otro", "No pertenece"].includes(decision) ? REPORTED : CONFIRMED);
+export const statusFor = (decision) => (["Otro", NOT_MINE, "No pertenece"].includes(decision) ? REPORTED : CONFIRMED);
 
 export function externalRow(x) {
   return {

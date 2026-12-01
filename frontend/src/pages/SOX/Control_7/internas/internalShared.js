@@ -1,9 +1,9 @@
 /** Utilidades compartidas de las pantallas de VPN internas (mismas etiquetas que VPN externas). */
 
-export const DECISION_LABEL = { mantener: "Mantener", eliminar: "Eliminar", "no pertenece": "No pertenece", otro: "Otro" };
+export const DECISION_LABEL = { mantener: "Mantener", eliminar: "Eliminar", cesante: "Cesante", "no pertenece": "No pertenece a mi área", otro: "Otro" };
 export const ACCESS_LABEL = { RDP: "RDP", APLICACIONES: "Aplicaciones" };
 
-/** El gerente ya respondió: confirmada, o reportada (Otro / No pertenece, que sigue pendiente). */
+/** El gerente ya respondió: confirmada, o reportada (Otro / No pertenece a mi área, que sigue pendiente). */
 export const hasDecision = (item) => item.confirmacion === 1 || ["otro", "no pertenece"].includes(item.estado);
 
 /** Estado para StatusBadge: Sin Responsable, Confirmado, Vencido o Pendiente. */
