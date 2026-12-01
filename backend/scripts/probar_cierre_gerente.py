@@ -10,6 +10,11 @@ Uso (en el servidor, desde la carpeta backend):
 Opciones de --enviar:
     --forzar    envía aunque el gerente aún tenga VPN sin responder (solo para ver el formato).
     --repetir   permite reenviar la prueba aunque ya se haya enviado con las mismas decisiones.
+
+Evidencia REAL (para gerentes que terminaron antes de activar el aviso automático):
+    .venv/bin/python scripts/probar_cierre_gerente.py "galarza" --real
+    Envía el correo y el PDF a cierre_gerente.destinatarios con copias, SIN [PRUEBA]. Solo si el gerente
+    respondió todas sus VPN, pide escribir SI antes de enviar y no se repite si esas decisiones ya se enviaron.
 El correo de prueba va SIEMPRE a correos.json > controles.7.cierre_gerente.modo_prueba.destinatarios
 (nunca a Gino / Danny ni a los gerentes), con asunto [PRUEBA], y queda en SOX_MAIL_OUTBOX.
 """
@@ -57,16 +62,32 @@ def main():
             status = "COMPLETO" if closure._complete(g) else "PENDIENTE"
             print(f"  {status:<9} {g['gerente']:<40} externas={len(g['externas']):<4} internas={len(g['internas']):<4}"
                   f" respondidas={done}/{len(rows)}  correo={g['correo'] or '-'}")
-        if not ({"--pdf", "--enviar"} & flags):
+        if not ({"--pdf", "--enviar", "--real"} & flags):
             return
         if len(found) != 1:
-            sys.exit("Para --pdf / --enviar la búsqueda debe dejar UN solo gerente.")
+            sys.exit("Para --pdf / --enviar / --real la búsqueda debe dejar UN solo gerente.")
         item = found[0]
         if "--pdf" in flags:
             path = f"/tmp/cierre_{'_'.join(plain(item['gerente']).split())}.pdf"
             with open(path, "wb") as handle:
                 handle.write(closure.build_pdf(campaign, item, False, "PRUEBA"))
             print(f"PDF generado: {path}")
+        if "--enviar" in flags and "--real" in flags:
+            sys.exit("Usa --enviar (prueba) o --real (evidencia real), no ambas.")
+        if "--real" in flags:
+            if {"--forzar", "--repetir"} & flags:
+                sys.exit("--real no admite --forzar ni --repetir: solo se envía la evidencia completa y una sola vez.")
+            if not closure._complete(item):
+                sys.exit("El gerente aún tiene VPN sin responder: no se envía la evidencia real.")
+            config = dict(mail_config.c7_closure())
+            if not config["activo"] or not config["destinatarios"]:
+                sys.exit("cierre_gerente debe tener activo=true y destinatarios en correos.json.")
+            config["modo_prueba"] = False
+            print(f"Gerente: {item['gerente']}")
+            print(f"Para:   {', '.join(config['destinatarios'])}")
+            print(f"CC:     {', '.join(config['copias']) or '-'}")
+            if input("Escribe SI para enviar la evidencia REAL: ").strip().upper() != "SI":
+                sys.exit("Cancelado: no se envió nada.")
         if "--enviar" in flags:
             if not closure._complete(item) and "--forzar" not in flags:
                 sys.exit("El gerente aún tiene VPN sin responder. Usa --forzar para enviar la prueba igual.")
@@ -74,6 +95,7 @@ def main():
             if not config["destinatarios_prueba"]:
                 sys.exit("Falta correos.json > controles.7.cierre_gerente.modo_prueba.destinatarios.")
             config["modo_prueba"] = True  # La prueba nunca va a los destinatarios reales.
+        if {"--enviar", "--real"} & flags:
             if "--repetir" in flags:
                 original = closure._signature
                 closure._signature = lambda group: original(group)[:8] + uuid4().hex
@@ -83,10 +105,19 @@ def main():
             """)).first()
             if not admin:
                 sys.exit("No hay un usuario administrador activo para registrar el envío.")
-            print(f"Enviando [PRUEBA] a {', '.join(config['destinatarios_prueba'])} ...")
-            ok = closure._send(db, config, campaign, item, admin[0], f"{admin[1]} (prueba manual)")
-            print("ENVIADO: revisa tu bandeja." if ok else
-                  "NO ENVIADO: ya se había enviado esta misma prueba (usa --repetir) o falló Graph (ver SOX_MAIL_OUTBOX).")
+            real = "--real" in flags
+            if real:
+                print("Enviando evidencia REAL ...")
+            else:
+                print(f"Enviando [PRUEBA] a {', '.join(config['destinatarios_prueba'])} ...")
+            ok = closure._send(db, config, campaign, item, admin[0],
+                               f"{admin[1]} ({'envío manual' if real else 'prueba manual'})")
+            if ok:
+                print("ENVIADO." if real else "ENVIADO: revisa tu bandeja.")
+            elif real:
+                print("NO ENVIADO: ya se había enviado esta evidencia con las mismas decisiones o falló Graph (ver SOX_MAIL_OUTBOX).")
+            else:
+                print("NO ENVIADO: ya se había enviado esta misma prueba (usa --repetir) o falló Graph (ver SOX_MAIL_OUTBOX).")
     finally:
         db.close()
 
