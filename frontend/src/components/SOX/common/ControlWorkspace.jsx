@@ -23,11 +23,11 @@ const EVIDENCE_PAGE_SIZE = 3;
 const ICON_BUTTON = "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50";
 const REPLY_STATUS = {
   PENDIENTE: { label: "Pendiente", help: "Esperando la respuesta \"OK\".",
-    frame: "border-amber-300", header: "border-amber-200 bg-amber-50 text-amber-800" },
+    frame: "border-amber-300", header: "border-amber-200 bg-amber-50 text-amber-800", text: "text-amber-700" },
   RESPONDIDO: { label: "Respondido · revisar", help: "Hay respuesta sin \"OK\" de un destinatario.",
-    frame: "border-blue-300", header: "border-blue-200 bg-blue-50 text-blue-800" },
+    frame: "border-blue-300", header: "border-blue-200 bg-blue-50 text-blue-800", text: "text-blue-700" },
   APROBADO: { label: "Aprobado",
-    frame: "border-emerald-300", header: "border-emerald-200 bg-emerald-50 text-emerald-800" },
+    frame: "border-emerald-300", header: "border-emerald-200 bg-emerald-50 text-emerald-800", text: "text-emerald-700" },
 };
 
 const VIEWS = [
@@ -195,7 +195,8 @@ export default function ControlWorkspace({ config }) {
   const mailPanel = MAIL_CONTROLS.includes(config.number) && <ControlMailPanel control={config.number} year={year} semester={periodSemester}
     evidenceTypes={config.evidence} defaultType={MAIL_DEFAULT_TYPE[config.number]} canWrite={canWrite} onArchived={() => setRefreshRecords((n) => n + 1)}
     showSent={!isControl1}
-    repositoryFiles={[
+    // Control 1: el correo formal no ofrece archivos del repositorio; solo se adjunta lo que el admin sube.
+    repositoryFiles={config.number === 1 ? [] : [
       ...planChoice,
       ...evidences.map((e) => ({ id: e.id, nombre: e.nombre_archivo, bytes: e.bytes,
         origen: `${config.evidence.find((t) => t.key === e.tipo)?.label || e.tipo} · ${e.estado}` })),
@@ -298,20 +299,31 @@ export default function ControlWorkspace({ config }) {
         </div>}
         {loadingRecords ? <p className="text-sm text-slate-500">Consultando evidencias...</p> : evidenceRows.length === 0
           ? <Empty title="Sin evidencias registradas" description="No existen documentos cargados en el período seleccionado."/>
-          : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr>
+          : <div className="overflow-x-auto"><table className="w-full min-w-[960px] table-fixed text-left text-sm"><colgroup><col className="w-40"/><col/><col className="w-56"/><col className="w-40"/><col className="w-64"/></colgroup><thead className="bg-slate-100 text-slate-600"><tr>
               <th className="px-3 py-3">Fecha de carga</th><th className="px-3 py-3">Documento</th><th className="px-3 py-3">Tipo / referencia</th><th className="px-3 py-3">Revisión</th><th className="px-3 py-3">Acciones</th>
             </tr></thead><tbody>{pageRows.map((item) => {
               const download = (id, name) => downloadControlEvidence(config.number, id, name).catch((e) => setFeedback(e.message));
               const typeLabel = config.evidence.find((x) => x.key === item.tipo)?.label || item.tipo;
-              if (!item.codigo) return <tr key={item.id} className="border-t border-slate-100 align-top">
-                <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatDateTime(item.creado_en)}</td>
-                <td className="px-3 py-3"><p className="font-semibold text-slate-800">{item.nombre_archivo}</p><p className="text-xs text-slate-500">Subió: {item.creado_por}</p></td>
-                <td className="px-3 py-3"><p>{typeLabel}</p><p className="text-xs text-slate-500">{item.referencia || "Sin referencia"}</p></td>
-                <td className="px-3 py-3"><span className={item.estado === "VERIFICADA" ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>{item.estado}</span></td>
-                <td className="px-3 py-3"><div className="flex flex-nowrap items-center gap-2">
-                  <button className={ICON_BUTTON} type="button" title="Descargar" aria-label={`Descargar ${item.nombre_archivo}`} onClick={() => download(item.id, item.nombre_archivo)}><Download size={17}/></button>
-                  {canVerify && item.estado === "CARGADA" && <button type="button" className={PRIMARY} onClick={() => verifyEvidence(item.id)}>Verificar</button>}</div></td>
-              </tr>;
+              // Carga manual (p. ej. el correo "OK" de Gerencia en PDF/EML): misma tarjeta que los correos SOX, en verde.
+              if (!item.codigo) return <tr key={item.id} className="align-top"><td colSpan={5} className="px-0 py-2">
+                <div className={`overflow-hidden rounded-xl border ${REPLY_STATUS.APROBADO.frame}`}>
+                  <div className={`flex flex-wrap items-center gap-2 border-b px-4 py-2 ${REPLY_STATUS.APROBADO.header}`}>
+                    {item.correo_id ? <Mail size={17} className="shrink-0"/> : <Upload size={17} className="shrink-0"/>}
+                    <span className="font-semibold">{item.correo_id ? "Correo formal" : "Carga manual"}</span>
+                    <span className="text-sm">· {typeLabel}</span>
+                  </div>
+                  <div className="grid grid-cols-[10rem_minmax(0,1fr)_14rem_10rem_16rem] items-start bg-white py-3">
+                    <span className="whitespace-nowrap px-3 text-slate-600">{formatDateTime(item.creado_en)}</span>
+                    <div className="min-w-0 px-3"><p className="break-words font-semibold text-slate-800">{item.nombre_archivo}</p><p className="text-xs text-slate-500">Subió: {item.creado_por}</p></div>
+                    <div className="px-3"><p>{typeLabel}</p><p className="text-xs text-slate-500">{item.referencia || "Sin referencia"}</p></div>
+                    <span className={`px-3 font-semibold ${REPLY_STATUS.APROBADO.text}`}>Aprobado</span>
+                    <div className="flex flex-wrap items-center gap-2 px-3">
+                      <button className={ICON_BUTTON} type="button" title="Descargar" aria-label={`Descargar ${item.nombre_archivo}`} onClick={() => download(item.id, item.nombre_archivo)}><Download size={17}/></button>
+                      {canVerify && item.estado === "CARGADA" && <button type="button" className={PRIMARY} onClick={() => verifyEvidence(item.id)}>Verificar</button>}
+                    </div>
+                  </div>
+                </div>
+              </td></tr>;
               // Correo con código: marco propio con cabecera de color y sus respuestas dentro.
               const reply = REPLY_STATUS[item.estado_respuesta] || REPLY_STATUS.PENDIENTE;
               const replies = item.respuestas || [];
@@ -324,14 +336,14 @@ export default function ControlWorkspace({ config }) {
                     <HeaderIcon size={17} className="shrink-0"/>
                     <span className="font-semibold">SOX {item.codigo}</span>
                     <span className="text-sm">· {item.origen_correo === "RECORDATORIO" ? "Notificación" : "Correo formal"}{parent ? ` · reenvío de ${parent}` : ""}</span>
-                    <span className="ml-auto font-semibold">{reply.label}</span>
                   </div>
-                  <div className="grid gap-3 bg-white px-4 py-3 md:grid-cols-[9rem_minmax(0,1fr)_14rem_auto] md:items-start">
-                    <span className="whitespace-nowrap text-slate-600">{formatDateTime(item.creado_en)}</span>
-                    <div className="min-w-0"><p className="break-words font-semibold text-slate-800">{item.nombre_archivo}</p><p className="text-xs text-slate-500">Subió: {item.creado_por}</p></div>
-                    <div><p>{typeLabel}</p><p className="text-xs text-slate-500">{item.correo_id ? `Correo SOX #${item.correo_id}` : item.referencia}</p>
+                  <div className="grid grid-cols-[10rem_minmax(0,1fr)_14rem_10rem_16rem] items-start bg-white py-3">
+                    <span className="whitespace-nowrap px-3 text-slate-600">{formatDateTime(item.creado_en)}</span>
+                    <div className="min-w-0 px-3"><p className="break-words font-semibold text-slate-800">{item.nombre_archivo}</p><p className="text-xs text-slate-500">Subió: {item.creado_por}</p></div>
+                    <div className="px-3"><p>{typeLabel}</p><p className="text-xs text-slate-500">{item.correo_id ? `Correo SOX #${item.correo_id}` : item.referencia}</p>
                       {reply.help && <p className="mt-1 text-xs text-slate-500">{reply.help}</p>}</div>
-                    <div className="flex flex-nowrap items-center gap-2">
+                    <span className={`px-3 font-semibold ${reply.text}`}>{reply.label}</span>
+                    <div className="flex flex-wrap items-center gap-2 px-3">
                       <button className={ICON_BUTTON} type="button" title="Descargar" aria-label={`Descargar ${item.nombre_archivo}`} onClick={() => download(item.id, item.nombre_archivo)}><Download size={17}/></button>
                       <button type="button" className={`${SECONDARY} whitespace-nowrap`} onClick={() => toggleExpanded(item.id)} aria-expanded={open}>
                         {open ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}Respuestas ({replies.length})</button>
