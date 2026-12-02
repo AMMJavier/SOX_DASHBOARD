@@ -14,7 +14,7 @@ const MAIL_CONTROLS = [1, 2, 3, 5];
 const NOTIFY_CONTROLS = [1, 2, 3];
 // Controles con la vista de Evidencias del Control 1: repositorio primero, correo formal debajo,
 // sin notificación ni "Correos enviados desde SOX".
-const REPOSITORY_FIRST = [1, 5];
+const REPOSITORY_FIRST = [1, 2, 3, 5];
 // Tipo de evidencia propuesto para el correo enviado (el usuario puede cambiarlo).
 const MAIL_DEFAULT_TYPE = { 1: "solicitud", 2: "revision", 3: "avance", 5: "solicitud" };
 // Estado de un correo con código (backend/config/formatos.json) según su respuesta.
@@ -190,17 +190,13 @@ export default function ControlWorkspace({ config }) {
   const repositoryChoices = [...planChoice, ...evidenceRows.filter((e) => !e.codigo).map((e) => ({
     id: e.id, nombre: e.nombre_archivo, bytes: e.bytes, origen: `${typeName(e)} · ${e.estado}` }))];
 
-  // Controles 1 y 5: sin notificación, correo formal debajo del repositorio y sin "Correos enviados desde SOX".
+  // Controles 1, 2, 3 y 5: sin notificación, correo formal debajo del repositorio y sin "Correos enviados desde SOX".
   const isControl1 = REPOSITORY_FIRST.includes(config.number);
   const mailPanel = MAIL_CONTROLS.includes(config.number) && <ControlMailPanel control={config.number} year={year} semester={periodSemester}
     evidenceTypes={config.evidence} defaultType={MAIL_DEFAULT_TYPE[config.number]} canWrite={canWrite} onArchived={() => setRefreshRecords((n) => n + 1)}
     showSent={!isControl1}
-    // Control 1: el correo formal no ofrece archivos del repositorio; solo se adjunta lo que el admin sube.
-    repositoryFiles={config.number === 1 ? [] : [
-      ...planChoice,
-      ...evidences.map((e) => ({ id: e.id, nombre: e.nombre_archivo, bytes: e.bytes,
-        origen: `${config.evidence.find((t) => t.key === e.tipo)?.label || e.tipo} · ${e.estado}` })),
-    ]}/>;
+    // Como en el Control 1: el correo formal no ofrece archivos del repositorio; solo se adjunta lo que el admin sube.
+    repositoryFiles={isControl1 ? [] : repositoryChoices}/>;
 
   async function verifyEvidence(id) {
     if (!window.confirm("¿Confirmas que revisaste este documento? Esto NO equivale a la aprobación formal de Gerencia.")) return;
