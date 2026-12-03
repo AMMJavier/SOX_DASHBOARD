@@ -3,6 +3,7 @@ import { api } from "../../../services/api";
 import { ClipboardList, CheckCircle, Clock, AlertTriangle } from "lucide-react";
 import { ShieldCheck } from "lucide-react";
 import Pagination from "../../../components/common/Pagination";
+import { OverallProgressCard, ResponsibleProgress, SegmentLegend } from "../../../components/SOX/control_7/DecisionProgress";
 
 export default function AdminDashboard() {
   const [kpis, setKpis] = useState({
@@ -116,6 +117,11 @@ async function loadManagersProgress(){
         item => !item.manager
     ).length;
 
+    // Desglose por decisión para el gráfico (item.decision es el texto que se muestra).
+    const countConfirmed = (decision) => filteredData.filter(
+        item => item.confirmed === 1 && (item.decision || "Mantener") === decision
+    ).length;
+
     setKpis({
         total: response.data.total_checkpoint,
         total_checkpoint: response.data.total_checkpoint,
@@ -123,7 +129,13 @@ async function loadManagersProgress(){
         confirmed,
         pending,
         expired,
-        no_owner
+        no_owner,
+        mantener: countConfirmed("Mantener"),
+        eliminadas: countConfirmed("Eliminar"),
+        cesantes: countConfirmed("Cesante"),
+        reportadas: filteredData.filter(
+            item => item.confirmed === 0 && ["Otro", "No pertenece a mi área"].includes(item.decision)
+        ).length,
     });
 
 }
@@ -211,58 +223,17 @@ async function loadManagersProgress(){
 
 
       <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h3 className="text-lg font-bold">Avance General de Validación</h3>
-
-          <div className="mt-6 flex items-center gap-10">
-            <div
-              className="flex h-56 w-56 items-center justify-center rounded-full"
-              style={{
-                background: `conic-gradient(#16a34a ${confirmedPercent}%, #f59e0b ${confirmedPercent}% 100%)`,
-              }}
-            >
-              <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full bg-white">
-                <span className="text-4xl font-bold">{confirmedPercent}%</span>
-                <span className="text-sm text-slate-500">Avance general</span>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-4">
-              <Legend color="bg-green-600" label="Confirmados" value={kpis.confirmed} />
-              <Legend color="bg-amber-500" label="Pendientes" value={kpis.pending} />
-              <Legend color="bg-red-600" label="Vencidos" value={kpis.expired} />
-              <Legend color="bg-purple-600" label="Sin Responsable" value={kpis.no_owner} />
-            </div>
-          </div>
-        </div>
+        <OverallProgressCard kpis={kpis} total={kpis.total} percent={confirmedPercent} />
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <h3 className="text-lg font-bold">Avance por Responsable</h3>
 
           <div className="mt-6 space-y-5">
             {visibleManagersProgress.map((item) => (
-              <div key={item.manager}>
-                <div className="mb-2 flex justify-between text-sm">
-                  <span>{item.manager}</span>
-                  <b>
-                    {item.percent}% ({item.confirmed} / {item.total})
-                  </b>
-                </div>
-
-                <div className="h-2 rounded-full bg-slate-200">
-                  <div
-                      className={`h-2 rounded-full ${
-                          item.percent > 0
-                          ? "bg-green-600"
-                          : "bg-slate-200"
-                      }`}
-                      style={{
-                          width: `${item.percent}%`
-                      }}
-                  />
-                </div>
-              </div>
+              <ResponsibleProgress key={item.manager} item={item} />
             ))}
+
+            {managersProgress.length > 0 && <SegmentLegend />}
 
             {managersProgress.length === 0 && (
               <p className="text-sm text-slate-500">
@@ -296,30 +267,4 @@ function Kpi({ title, value, color, icon: Icon }) {
       <h2 className="mt-2 text-3xl font-bold">{value}</h2>
     </div>
   );
-}
-
-function Legend({ color, label, value }) {
-  return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-3">
-        <span className={`h-4 w-4 rounded ${color}`} />
-        <span>{label}</span>
-      </div>
-      <b>{value}</b>
-    </div>
-  );
-
-function getExpirationStatus(item){
-
-    if(
-        item.confirmed === 0 &&
-        item.fecha_limite &&
-        new Date(item.fecha_limite) < new Date()
-    ){
-        return "Vencida";
-    }
-
-    return "";
-}
-
 }

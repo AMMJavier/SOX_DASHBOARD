@@ -312,6 +312,14 @@ def list_admin(db, *, campaign_id=None, search="", gerente="", estado="", tipo="
     return {"campana": campaign, "items": items, "total": int(total or 0), "resumen": resumen, "gerentes": gerentes}
 
 
+# Desglose por decisión para el gráfico del dashboard: confirmadas = mantener + eliminar + cesante;
+# pendientes = reportadas (Otro / No pertenece, esperan reasignación) + sin respuesta.
+_BREAKDOWN = '''NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO = 'mantener' THEN 1 ELSE 0 END), 0) AS "mantener",
+               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO = 'eliminar' THEN 1 ELSE 0 END), 0) AS "eliminadas",
+               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO = 'cesante' THEN 1 ELSE 0 END), 0) AS "cesantes",
+               NVL(SUM(CASE WHEN ESTADO IN ('no pertenece', 'otro') THEN 1 ELSE 0 END), 0) AS "reportadas"'''
+
+
 def dashboard(db, gerente=""):
     """KPI de la campaña activa (mismos indicadores que el dashboard de VPN externas)."""
     campaign = active_campaign(db)
@@ -328,14 +336,16 @@ def dashboard(db, gerente=""):
                NVL(SUM(CASE WHEN GERENTE_USUARIO IS NULL THEN 1 ELSE 0 END), 0) AS "no_owner",
                NVL(SUM(CASE WHEN TIPO_ACCESO = 'RDP' THEN 1 ELSE 0 END), 0) AS "rdp",
                NVL(SUM(CASE WHEN TIPO_ACCESO = 'APLICACIONES' THEN 1 ELSE 0 END), 0) AS "aplicaciones",
-               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO IN ('eliminar', 'cesante') THEN 1 ELSE 0 END), 0) AS "eliminar"
+               NVL(SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO IN ('eliminar', 'cesante') THEN 1 ELSE 0 END), 0) AS "eliminar",
+               {_BREAKDOWN}
           FROM AUTOM.SOX_C7_VPN_INTERNAS WHERE ID_CAMPANA = :p_camp{extra}
     """), params).mappings().first() or {})
     kpis = {k: int(v or 0) for k, v in kpis.items()}
     kpis["expired"] = kpis["pending"] if campaign["vencida"] else 0
     responsables = _rows(db.execute(text(f"""
         SELECT MIN(GERENTE) AS "manager", GERENTE_USUARIO AS "usuario", COUNT(*) AS "total",
-               SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO NOT IN ('no pertenece', 'otro') THEN 1 ELSE 0 END) AS "confirmed"
+               SUM(CASE WHEN CONFIRMACION = 1 AND ESTADO NOT IN ('no pertenece', 'otro') THEN 1 ELSE 0 END) AS "confirmed",
+               {_BREAKDOWN}
           FROM AUTOM.SOX_C7_VPN_INTERNAS
          WHERE ID_CAMPANA = :p_camp AND GERENTE_USUARIO IS NOT NULL{extra}
          GROUP BY GERENTE_USUARIO ORDER BY MIN(GERENTE)

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle, ClipboardList, Clock, Network } from "lucide-react";
 import Pagination from "../../../../components/common/Pagination";
 import { errorText, getInternalDashboard } from "../../../../services/sox/control_7/internalVpnService";
+import { OverallProgressCard, ResponsibleProgress, SegmentLegend } from "../../../../components/SOX/control_7/DecisionProgress";
 
 /** Dashboard de VPN internas: mismo diseño que el Dashboard Administrador SOX de VPN externas. */
 export default function InternalDashboard() {
@@ -19,7 +20,7 @@ export default function InternalDashboard() {
   const k = data?.kpis || {};
   const total = k.total || 0;
   const percent = total ? Math.round(((k.confirmed || 0) / total) * 100) : 0;
-  const responsibles = (data?.responsables || []).map((r) => ({ ...r, percent: r.total ? Math.round((r.confirmed / r.total) * 100) : 0 }));
+  const responsibles = data?.responsables || [];
   const pages = Math.ceil(responsibles.length / perPage);
   const visible = responsibles.slice((page - 1) * perPage, page * perPage);
 
@@ -56,40 +57,13 @@ export default function InternalDashboard() {
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h3 className="text-lg font-bold">Avance General de Validación</h3>
-          <div className="mt-6 flex items-center gap-10">
-            <div className="flex h-56 w-56 items-center justify-center rounded-full"
-              style={{ background: `conic-gradient(#16a34a ${percent}%, #f59e0b ${percent}% 100%)` }}>
-              <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full bg-white">
-                <span className="text-4xl font-bold">{percent}%</span>
-                <span className="text-sm text-slate-500">Avance general</span>
-              </div>
-            </div>
-            <div className="flex-1 space-y-4">
-              <Legend color="bg-green-600" label="Confirmados" value={k.confirmed || 0}/>
-              <Legend color="bg-amber-500" label="Pendientes" value={k.pending || 0}/>
-              <Legend color="bg-red-600" label="Vencidos" value={k.expired || 0}/>
-              <Legend color="bg-purple-600" label="Sin Responsable" value={k.no_owner || 0}/>
-              <Legend color="bg-slate-700" label="Marcados para eliminar" value={k.eliminar || 0}/>
-            </div>
-          </div>
-        </div>
+        <OverallProgressCard kpis={k} total={total} percent={percent}/>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <h3 className="text-lg font-bold">Avance por Responsable</h3>
           <div className="mt-6 space-y-5">
-            {visible.map((item) => (
-              <div key={item.usuario}>
-                <div className="mb-2 flex justify-between text-sm">
-                  <span>{item.manager}</span>
-                  <b>{item.percent}% ({item.confirmed} / {item.total})</b>
-                </div>
-                <div className="h-2 rounded-full bg-slate-200">
-                  <div className={`h-2 rounded-full ${item.percent > 0 ? "bg-green-600" : "bg-slate-200"}`} style={{ width: `${item.percent}%` }}/>
-                </div>
-              </div>
-            ))}
+            {visible.map((item) => <ResponsibleProgress key={item.usuario} item={item}/>)}
+            {responsibles.length > 0 && <SegmentLegend/>}
             {responsibles.length === 0 && <p className="text-sm text-slate-500">No hay responsables para mostrar en la campaña activa.</p>}
             {pages > 1 && <Pagination currentPage={page} totalPages={pages} onPageChange={setPage}/>}
           </div>
@@ -105,15 +79,6 @@ function Kpi({ title, value, color, icon: Icon, children }) {
       <div className={`mb-4 flex h-14 w-14 items-center justify-center rounded-full ${color}`}><Icon size={30} className="text-white"/></div>
       <p className="text-sm font-bold text-slate-700">{title}</p>
       {children || <h2 className="mt-2 text-3xl font-bold">{value}</h2>}
-    </div>
-  );
-}
-
-function Legend({ color, label, value }) {
-  return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-3"><span className={`h-4 w-4 rounded ${color}`}/><span>{label}</span></div>
-      <b>{value}</b>
     </div>
   );
 }

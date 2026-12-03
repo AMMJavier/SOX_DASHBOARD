@@ -217,7 +217,12 @@ def get_dashboard_responsibles():
                     THEN 1
                     ELSE 0
                 END
-            ) CONFIRMADOS
+            ) CONFIRMADOS,
+            -- Desglose por decisión para el gráfico (confirmadas y reportadas).
+            SUM(CASE WHEN CONFIRMACION = 1 AND LOWER(TRIM(NVL(ESTADO, 'mantener'))) = 'mantener' THEN 1 ELSE 0 END) MANTENER,
+            SUM(CASE WHEN CONFIRMACION = 1 AND LOWER(TRIM(ESTADO)) = 'eliminar' THEN 1 ELSE 0 END) ELIMINADAS,
+            SUM(CASE WHEN CONFIRMACION = 1 AND LOWER(TRIM(ESTADO)) = 'cesante' THEN 1 ELSE 0 END) CESANTES,
+            SUM(CASE WHEN LOWER(TRIM(ESTADO)) IN ('no pertenece', 'otro') THEN 1 ELSE 0 END) REPORTADAS
 
         FROM
         (
@@ -270,7 +275,11 @@ def get_dashboard_responsibles():
                 "manager": gerente,
                 "total": total,
                 "confirmed": confirmados,
-                "percent": porcentaje
+                "percent": porcentaje,
+                "mantener": row[3] or 0,
+                "eliminadas": row[4] or 0,
+                "cesantes": row[5] or 0,
+                "reportadas": row[6] or 0,
 
             })
 
