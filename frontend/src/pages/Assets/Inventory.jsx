@@ -27,7 +27,7 @@ const FIELDS = [
   ["tipo", "Tipo"],
   ["dispositivo", "Dispositivo"],
   ["estado", "Estado"],
-  ["soporte", "Soporte"],
+  ["soporte_fabricante", "Soporte Fabricante"],
   ["criticidad", "Criticidad"],
   ["infraestructura", "Infraestructura"],
   ["ip", "IP"],

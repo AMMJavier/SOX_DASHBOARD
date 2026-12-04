@@ -23,7 +23,7 @@ TEXT_COLUMNS = {
     "tipo": 50,
     "dispositivo": 100,
     "estado": 30,
-    "soporte": 20,
+    "soporte_fabricante": 20,
     "criticidad": 20,
     "infraestructura": 30,
     "ip": 255,
@@ -292,12 +292,12 @@ def validate_row(raw_row):
         elif key == "fabricante":
             value = value.title()
         elif key == "estado":
-            # "Activo/Vigente" se separa: estado = Activo, soporte = Vigente.
+            # "Activo/Vigente" se separa: estado = Activo, soporte_fabricante = Vigente.
             first, _, rest = value.partition("/")
             value = normalize_estado(first)
             if rest.strip():
                 estado_soporte = rest.strip()
-        elif key == "soporte":
+        elif key == "soporte_fabricante":
             value = normalize_soporte(value)
         elif key in (
             "especialidad", "plataforma", "tipo", "criticidad",
@@ -321,12 +321,12 @@ def validate_row(raw_row):
             )
         cleaned[key] = value
 
-    # Estado antiguo "Activo/Vigente": si no llega la columna soporte, se toma
+    # Estado antiguo "Activo/Vigente": si no llega la columna soporte_fabricante, se toma
     # de lo que va después de la barra (solo Vigente / No Vigente).
-    if estado_soporte and not cleaned.get("soporte"):
+    if estado_soporte and not cleaned.get("soporte_fabricante"):
         soporte = normalize_soporte(estado_soporte)
         if soporte in SOPORTES.values():
-            cleaned["soporte"] = soporte
+            cleaned["soporte_fabricante"] = soporte
 
     return cleaned, ignored
 

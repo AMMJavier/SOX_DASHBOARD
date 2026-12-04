@@ -15,7 +15,7 @@ router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
 TABLE = "inventario_dispositivos"
 SELECT_COLUMNS = """
-    id, especialidad, plataforma, tipo, dispositivo, estado, soporte, criticidad,
+    id, especialidad, plataforma, tipo, dispositivo, estado, soporte_fabricante, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
     so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario
 """

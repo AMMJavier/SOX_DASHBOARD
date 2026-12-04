@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     tipo             VARCHAR(50),
     dispositivo      VARCHAR(100),
     estado           VARCHAR(30),   -- Activo, Inactivo, Obsoleto, Retirado
-    soporte          VARCHAR(20),   -- Vigente, No Vigente
+    soporte_fabricante VARCHAR(20), -- Vigente, No Vigente
     criticidad       VARCHAR(20),
     infraestructura  VARCHAR(30),
     ip               VARCHAR(255),
@@ -43,8 +43,9 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     comentario       VARCHAR(500)
 );
 
--- Bases creadas antes de la columna soporte (ver assets_soporte.sql).
-ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte VARCHAR(20);
+-- Bases creadas antes de la columna soporte_fabricante (ver assets_soporte.sql
+-- y assets_soporte_fabricante.sql).
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte_fabricante VARCHAR(20);
 
 -- Búsqueda de identidad (fabricante + serial) usada en cargas y ediciones.
 CREATE INDEX IF NOT EXISTS ix_inv_disp_identidad

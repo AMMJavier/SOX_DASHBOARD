@@ -20,7 +20,7 @@ const INITIAL_FILTERS = {
 };
 const FIELDS = [
   "ESPECIALIDAD", "PLATAFORMA", "TIPO", "DISPOSITIVO", "IP", "MASK",
-  "MAC", "ESTADO", "SOPORTE", "CRITICIDAD", "CIUDAD", "LOCALIDAD",
+  "MAC", "ESTADO", "SOPORTE_FABRICANTE", "CRITICIDAD", "CIUDAD", "LOCALIDAD",
   "PISO", "LADO", "INFRAESTRUCTURA", "SO", "VERSION", "FIRMWARE",
   "FABRICANTE", "MODELO", "SERIAL", "LICENCIA", "EOS", "COMENTARIO",
 ];
@@ -242,7 +242,7 @@ export default function Logs() {
             <select value={filters.campo} onChange={(e) => updateFilter("campo", e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
               <option value="">Todos los campos</option>
-              {FIELDS.map((field) => <option key={field} value={field}>{field}</option>)}
+              {FIELDS.map((field) => <option key={field} value={field}>{field.replace("_", " ")}</option>)}
             </select>
           </label>
           <label className="space-y-2">
