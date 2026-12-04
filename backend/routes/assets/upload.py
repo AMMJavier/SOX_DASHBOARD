@@ -23,6 +23,7 @@ TEXT_COLUMNS = {
     "tipo": 50,
     "dispositivo": 100,
     "estado": 30,
+    "soporte": 20,
     "criticidad": 20,
     "infraestructura": 30,
     "ip": 255,
@@ -239,9 +240,31 @@ class UploadRequest(BaseModel):
 EOS_SIN_DEFINIR = date(2099, 12, 31)
 
 
+ESTADOS = {
+    "activo": "Activo", "activos": "Activo",
+    "inactivo": "Inactivo", "inactivos": "Inactivo",
+    # "Obsoluto" es un error de tipeo frecuente en el Excel.
+    "obsoleto": "Obsoleto", "obsoletos": "Obsoleto",
+    "obsoluto": "Obsoleto", "obsolutos": "Obsoleto",
+    "retirado": "Retirado", "retirados": "Retirado",
+}
+SOPORTES = {"vigente": "Vigente", "no vigente": "No Vigente"}
+
+
+def normalize_estado(value):
+    value = re.sub(r"\s+", " ", str(value)).strip()
+    return ESTADOS.get(value.casefold(), value.title())
+
+
+def normalize_soporte(value):
+    value = re.sub(r"\s+", " ", str(value)).strip()
+    return SOPORTES.get(value.casefold(), value.title())
+
+
 def validate_row(raw_row):
     cleaned = {}
     ignored = []
+    estado_soporte = None
 
     for original_key, value in raw_row.items():
         key = str(original_key).strip().lower()
@@ -269,15 +292,13 @@ def validate_row(raw_row):
         elif key == "fabricante":
             value = value.title()
         elif key == "estado":
-            estados = {
-                "activo/vigente": "Activo/Vigente",
-                "inactivo/no vigente": "Inactivo/No Vigente",
-                "averiado": "Averiado",
-                # Error de tipeo frecuente en el Excel.
-                "obsoluto/no vigente": "Obsoleto/No Vigente",
-                "obsoluto/vigente": "Obsoleto/Vigente",
-            }
-            value = estados.get(value.casefold(), value.title())
+            # "Activo/Vigente" se separa: estado = Activo, soporte = Vigente.
+            first, _, rest = value.partition("/")
+            value = normalize_estado(first)
+            if rest.strip():
+                estado_soporte = rest.strip()
+        elif key == "soporte":
+            value = normalize_soporte(value)
         elif key in (
             "especialidad", "plataforma", "tipo", "criticidad",
             "infraestructura", "ciudad", "localidad",
@@ -299,6 +320,13 @@ def validate_row(raw_row):
                 f"'{key}' supera los {TEXT_COLUMNS[key]} caracteres"
             )
         cleaned[key] = value
+
+    # Estado antiguo "Activo/Vigente": si no llega la columna soporte, se toma
+    # de lo que va después de la barra (solo Vigente / No Vigente).
+    if estado_soporte and not cleaned.get("soporte"):
+        soporte = normalize_soporte(estado_soporte)
+        if soporte in SOPORTES.values():
+            cleaned["soporte"] = soporte
 
     return cleaned, ignored
 

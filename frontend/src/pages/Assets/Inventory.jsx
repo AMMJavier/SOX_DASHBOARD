@@ -27,6 +27,7 @@ const FIELDS = [
   ["tipo", "Tipo"],
   ["dispositivo", "Dispositivo"],
   ["estado", "Estado"],
+  ["soporte", "Soporte"],
   ["criticidad", "Criticidad"],
   ["infraestructura", "Infraestructura"],
   ["ip", "IP"],
@@ -305,11 +306,11 @@ export default function Inventory() {
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <label className="space-y-2">
-            <span className="text-xs font-medium text-slate-600">Dispositivo, serial, IP, fabricante o comentario</span>
+            <span className="text-xs font-medium text-slate-600">Dispositivo, serial, IP, fabricante, modelo o comentario</span>
             <div className="relative">
               <Search size={16} className="absolute left-3 top-3 text-slate-400" />
               <input value={filters.q} onChange={(e) => updateFilter("q", e.target.value)}
-                placeholder="Buscar dispositivo o comentario"
+                placeholder="Buscar dispositivo, modelo o comentario"
                 className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm outline-none focus:border-violet-400" />
             </div>
           </label>

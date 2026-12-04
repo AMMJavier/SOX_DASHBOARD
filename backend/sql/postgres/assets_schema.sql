@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     plataforma       VARCHAR(50),
     tipo             VARCHAR(50),
     dispositivo      VARCHAR(100),
-    estado           VARCHAR(30),
+    estado           VARCHAR(30),   -- Activo, Inactivo, Obsoleto, Retirado
+    soporte          VARCHAR(20),   -- Vigente, No Vigente
     criticidad       VARCHAR(20),
     infraestructura  VARCHAR(30),
     ip               VARCHAR(255),
@@ -41,6 +42,9 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     eos              DATE NOT NULL DEFAULT DATE '2099-12-31',
     comentario       VARCHAR(500)
 );
+
+-- Bases creadas antes de la columna soporte (ver assets_soporte.sql).
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte VARCHAR(20);
 
 -- Búsqueda de identidad (fabricante + serial) usada en cargas y ediciones.
 CREATE INDEX IF NOT EXISTS ix_inv_disp_identidad

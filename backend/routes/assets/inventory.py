@@ -15,7 +15,7 @@ router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
 TABLE = "inventario_dispositivos"
 SELECT_COLUMNS = """
-    id, especialidad, plataforma, tipo, dispositivo, estado, criticidad,
+    id, especialidad, plataforma, tipo, dispositivo, estado, soporte, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
     so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario
 """
@@ -72,7 +72,7 @@ def inventory_options(
 
 @router.get("/inventory")
 def get_inventory(
-    q: Optional[str] = Query(default=None, description="Buscar dispositivo, IP, MAC, serial, fabricante, comentario o ID"),
+    q: Optional[str] = Query(default=None, description="Buscar dispositivo, IP, MAC, serial, fabricante, modelo, comentario o ID"),
     id: Optional[int] = Query(default=None, ge=1),
     ciudad: Optional[str] = None,
     serial: Optional[str] = Query(default=None, description="Serial exacto del equipo"),
@@ -150,7 +150,7 @@ def get_inventory(
         # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
         # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
         metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
-        # Obsoleto/No Vigente, Obsoleto/Vigente, Obsoletos y cualquier otro estado.
+        # Obsoleto y cualquier otro estado.
         metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
         metrics["eos_sin_definir"] = f"NOT ({metrics['eos_vigentes']} OR {metrics['eos_vencidos']})"
         columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]

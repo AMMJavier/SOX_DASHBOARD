@@ -43,8 +43,9 @@ def get_assets_dashboard(
             SELECT
                 COUNT(*) AS total,
                 SUM(CASE WHEN UPPER(TRIM(estado)) LIKE 'ACTIVO%' THEN 1 ELSE 0 END) AS activos_vigentes,
-                SUM(CASE WHEN UPPER(TRIM(estado)) LIKE 'INACTIVO/NO VIGENTE%' THEN 1 ELSE 0 END) AS inactivos_no_vigentes,
-                SUM(CASE WHEN UPPER(TRIM(estado)) LIKE 'INACTIVO/DAÑADO%' OR UPPER(TRIM(estado)) LIKE 'INACTIVO/DANADO%' THEN 1 ELSE 0 END) AS danados,
+                SUM(CASE WHEN UPPER(TRIM(estado)) LIKE 'INACTIVO%' AND UPPER(TRIM(COALESCE(soporte, ''))) = 'NO VIGENTE' THEN 1 ELSE 0 END) AS inactivos_no_vigentes,
+                -- Los dañados quedaron como Inactivo con "Estado anterior: Inactivo/Dañado" en el comentario (assets_soporte.sql).
+                SUM(CASE WHEN UPPER(TRIM(estado)) LIKE 'INACTIVO%' AND (UPPER(COALESCE(comentario, '')) LIKE '%DAÑADO%' OR UPPER(COALESCE(comentario, '')) LIKE '%DANADO%') THEN 1 ELSE 0 END) AS danados,
                 SUM(CASE WHEN eos < CURRENT_DATE THEN 1 ELSE 0 END) AS eos_vencido
             FROM inventario_dispositivos
             WHERE 1=1 {city_filter}
@@ -114,11 +115,12 @@ def get_assets_dashboard(
         estados = _rows(
             db,
             f"""
-            SELECT COALESCE(NULLIF(TRIM(estado), ''), 'Sin especificar') AS nombre,
+            SELECT CONCAT_WS('/', COALESCE(NULLIF(TRIM(estado), ''), 'Sin especificar'), NULLIF(TRIM(soporte), '')) AS nombre,
                    COUNT(*) AS cantidad
             FROM inventario_dispositivos
             WHERE 1=1 {city_filter}
-            GROUP BY COALESCE(NULLIF(TRIM(estado), ''), 'Sin especificar')
+            -- Estado y soporte juntos (Activo/Vigente) para mantener el gráfico de siempre.
+            GROUP BY CONCAT_WS('/', COALESCE(NULLIF(TRIM(estado), ''), 'Sin especificar'), NULLIF(TRIM(soporte), ''))
             ORDER BY cantidad DESC, nombre
             """,
             params,
