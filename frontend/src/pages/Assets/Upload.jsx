@@ -46,6 +46,8 @@ const COLUMNS = [
   "licencia",
   "eos",
   "comentario",
+  // Al final para no correr las columnas al pegar desde Excel.
+  "region",
 ];
 
 const LABELS = {
@@ -72,6 +74,7 @@ const LABELS = {
   licencia: "Licencia",
   eos: "EOS",
   comentario: "Comentario",
+  region: "Región",
 };
 
 const createEmptyRow = () =>

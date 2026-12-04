@@ -40,12 +40,15 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     licencia         VARCHAR(500),
     -- 2099-12-31 = EOS sin definir (EOS_SIN_DEFINIR en el backend)
     eos              DATE NOT NULL DEFAULT DATE '2099-12-31',
-    comentario       VARCHAR(500)
+    comentario       VARCHAR(500),
+    region           VARCHAR(50)
 );
 
 -- Bases creadas antes de la columna soporte_fabricante (ver assets_soporte.sql
 -- y assets_soporte_fabricante.sql).
 ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte_fabricante VARCHAR(20);
+-- Bases creadas antes de la columna region (ver assets_region.sql).
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS region VARCHAR(50);
 
 -- Búsqueda de identidad (fabricante + serial) usada en cargas y ediciones.
 CREATE INDEX IF NOT EXISTS ix_inv_disp_identidad

@@ -42,6 +42,7 @@ TEXT_COLUMNS = {
     "serial": 50,
     "licencia": 500,
     "comentario": 500,
+    "region": 50,
 }
 
 REQUIRED_COLUMNS = set()  # Sin campos obligatorios temporalmente
@@ -301,7 +302,7 @@ def validate_row(raw_row):
             value = normalize_soporte(value)
         elif key in (
             "especialidad", "plataforma", "tipo", "criticidad",
-            "infraestructura", "ciudad", "localidad",
+            "infraestructura", "ciudad", "localidad", "region",
         ):
             # Quitar espacios no significativos para uniformizar ciudades/localidades.
             value = re.sub(r"\s+", " ", value).title()

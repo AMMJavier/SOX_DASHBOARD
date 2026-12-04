@@ -117,24 +117,26 @@ async function loadManagersProgress(){
         item => !item.manager
     ).length;
 
-    // Desglose por decisión para el gráfico (item.decision es el texto que se muestra).
+    // Desglose por decisión para el gráfico: la decisión viene en item.status (columna ESTADO).
+    const decisionOf = (item) => String(item.status || "mantener").trim().toLowerCase();
     const countConfirmed = (decision) => filteredData.filter(
-        item => item.confirmed === 1 && (item.decision || "Mantener") === decision
+        item => item.confirmed === 1 && decisionOf(item) === decision
     ).length;
 
     setKpis({
-        total: response.data.total_checkpoint,
+        // Con un gerente elegido, el total es el de sus VPN (no el de todo Check Point).
+        total: selectedManager === "TODOS" ? response.data.total_checkpoint : total,
         total_checkpoint: response.data.total_checkpoint,
         transform: total,
         confirmed,
         pending,
         expired,
         no_owner,
-        mantener: countConfirmed("Mantener"),
-        eliminadas: countConfirmed("Eliminar"),
-        cesantes: countConfirmed("Cesante"),
+        mantener: countConfirmed("mantener"),
+        eliminadas: countConfirmed("eliminar"),
+        cesantes: countConfirmed("cesante"),
         reportadas: filteredData.filter(
-            item => item.confirmed === 0 && ["Otro", "No pertenece a mi área"].includes(item.decision)
+            item => ["otro", "no pertenece"].includes(decisionOf(item))
         ).length,
     });
 

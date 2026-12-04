@@ -38,6 +38,7 @@ const FIELDS = [
   ["piso", "Piso"],
   ["lado", "Lado"],
   ["ciudad", "Ciudad"],
+  ["region", "Región"],
   ["so", "Sistema operativo"],
   ["version", "Versión"],
   ["firmware", "Firmware"],
