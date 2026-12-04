@@ -41,9 +41,9 @@ export function getAssetLogs(params = {}) {
 }
 
 // Opciones de filtros obtenidas de Oracle.
-// Opciones de filtros en cascada: con plataforma / tipo / ciudad devuelve solo los valores asociados.
-export function getInventoryOptions({ plataforma = "", tipo = "", ciudad = "" } = {}) {
-  return request("/inventory/options", { plataforma, tipo, ciudad });
+// Opciones de filtros en cascada: con plataforma / tipo / ciudad / localidad devuelve solo los valores asociados.
+export function getInventoryOptions({ plataforma = "", tipo = "", ciudad = "", localidad = "" } = {}) {
+  return request("/inventory/options", { plataforma, tipo, ciudad, localidad });
 }
 
 // Edición del activo por ID, sin modificar otros registros del inventario.

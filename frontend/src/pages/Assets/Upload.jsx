@@ -31,7 +31,7 @@ const COLUMNS = [
   "infraestructura",
   "ip",
   "mask",
-  "gateway",
+  // gateway se omite en la carga manual; los CSV con gateway lo siguen guardando.
   "mac",
   "localidad",
   "piso",
@@ -58,7 +58,6 @@ const LABELS = {
   infraestructura: "Infraestructura",
   ip: "IP",
   mask: "Máscara",
-  gateway: "Gateway",
   mac: "MAC",
   localidad: "Localidad",
   piso: "Piso",

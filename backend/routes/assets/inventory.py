@@ -30,8 +30,8 @@ def _serialize(row) -> dict:
 
 
 # Orden de los filtros en cascada: cada lista solo muestra los valores que existen
-# con los filtros anteriores ya elegidos (Plataforma -> Tipo -> Ciudad -> Localidad).
-OPTION_FIELDS = ("plataforma", "tipo", "ciudad", "localidad")
+# con los filtros anteriores ya elegidos (Plataforma -> Tipo -> Ciudad -> Localidad -> Modelo).
+OPTION_FIELDS = ("plataforma", "tipo", "ciudad", "localidad", "modelo")
 
 
 @router.get("/inventory/options")
@@ -39,6 +39,7 @@ def inventory_options(
     plataforma: Optional[str] = Query(default=None, max_length=200),
     tipo: Optional[str] = Query(default=None, max_length=200),
     ciudad: Optional[str] = Query(default=None, max_length=200),
+    localidad: Optional[str] = Query(default=None, max_length=200),
     db: Session = Depends(get_assets_db),
 ):
     """Valores reales de la base, sin depender de la página actual.
@@ -46,7 +47,7 @@ def inventory_options(
     Sin filtros devuelve todos los valores. Con plataforma (y/o tipo, ciudad) devuelve
     solo los tipos, ciudades y localidades asociados a lo ya elegido.
     """
-    chosen = {"plataforma": plataforma, "tipo": tipo, "ciudad": ciudad}
+    chosen = {"plataforma": plataforma, "tipo": tipo, "ciudad": ciudad, "localidad": localidad}
     try:
         options = {}
         for index, field in enumerate(OPTION_FIELDS):
@@ -81,6 +82,7 @@ def get_inventory(
     plataforma: Optional[str] = None,
     tipo: Optional[str] = None,
     fabricante: Optional[str] = None,
+    modelo: Optional[str] = None,
     eos: Optional[str] = Query(default=None, pattern="^(vencido|generico|vigente)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
@@ -96,6 +98,7 @@ def get_inventory(
     for column, value in (
         ("ciudad", ciudad), ("localidad", localidad), ("estado", estado),
         ("plataforma", plataforma), ("tipo", tipo), ("fabricante", fabricante),
+        ("modelo", modelo),
     ):
         if value and value.strip():
             conditions.append(f"UPPER(TRIM({column})) = UPPER(TRIM(:{column}))")

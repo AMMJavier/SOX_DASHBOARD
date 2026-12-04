@@ -32,7 +32,7 @@ const FIELDS = [
   ["infraestructura", "Infraestructura"],
   ["ip", "IP"],
   ["mask", "Máscara"],
-  ["gateway", "Gateway"],
+  // gateway: por ahora no se muestra ni se edita (se sigue guardando desde CSV).
   ["mac", "MAC"],
   ["localidad", "Localidad"],
   ["piso", "Piso"],
@@ -61,7 +61,7 @@ const SUMMARY_DETAIL = [
   ["eos_vencidos", "EOS vencidos", "bg-red-500"],
   ["eos_sin_definir", "EOS sin definir", "bg-slate-300"],
 ];
-const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", eos: "" };
+const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
 const isBlankMarker = (value) =>
@@ -74,7 +74,7 @@ export default function Inventory() {
   const [records, setRecords] = useState([]);
   const [filters, setFilters] = useState({ ...EMPTY_FILTERS });
   const [applied, setApplied] = useState({ ...EMPTY_FILTERS });
-  const [options, setOptions] = useState({ plataforma: [], tipo: [], ciudad: [], localidad: [] });
+  const [options, setOptions] = useState({ plataforma: [], tipo: [], ciudad: [], localidad: [], modelo: [] });
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -90,27 +90,27 @@ export default function Inventory() {
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
 
-  // Filtros en cascada: Plataforma -> Tipo -> Ciudad -> Localidad. Cada lista se recarga
+  // Filtros en cascada: Plataforma -> Tipo -> Ciudad -> Localidad -> Modelo. Cada lista se recarga
   // con lo ya elegido arriba; sin plataforma se muestran todos los valores.
   useEffect(() => {
     let active = true;
     async function loadOptions() {
       try {
         const data = await getInventoryOptions({
-          plataforma: filters.plataforma, tipo: filters.tipo, ciudad: filters.ciudad,
+          plataforma: filters.plataforma, tipo: filters.tipo, ciudad: filters.ciudad, localidad: filters.localidad,
         });
         if (!active) return;
         const next = {
-          plataforma: data.plataforma ?? [], tipo: data.tipo ?? [], ciudad: data.ciudad ?? [], localidad: data.localidad ?? [],
+          plataforma: data.plataforma ?? [], tipo: data.tipo ?? [], ciudad: data.ciudad ?? [], localidad: data.localidad ?? [], modelo: data.modelo ?? [],
         };
         setOptions(next);
         // Si un valor elegido ya no existe con el nuevo filtro, se limpia.
         setFilters((current) => {
           const cleaned = { ...current };
-          ["tipo", "ciudad", "localidad"].forEach((key) => {
+          ["tipo", "ciudad", "localidad", "modelo"].forEach((key) => {
             if (cleaned[key] && !next[key].some((value) => value.toUpperCase() === cleaned[key].toUpperCase())) cleaned[key] = "";
           });
-          return ["tipo", "ciudad", "localidad"].some((key) => cleaned[key] !== current[key]) ? cleaned : current;
+          return ["tipo", "ciudad", "localidad", "modelo"].some((key) => cleaned[key] !== current[key]) ? cleaned : current;
         });
       } catch (err) {
         if (active) setError(err.message || "No se pudieron cargar las opciones de filtros.");
@@ -118,7 +118,7 @@ export default function Inventory() {
     }
     loadOptions();
     return () => { active = false; };
-  }, [filters.plataforma, filters.tipo, filters.ciudad, refresh]);
+  }, [filters.plataforma, filters.tipo, filters.ciudad, filters.localidad, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -134,6 +134,7 @@ export default function Inventory() {
           tipo: applied.tipo,
           ciudad: applied.ciudad,
           localidad: applied.localidad,
+          modelo: applied.modelo,
           eos: applied.eos,
           page,
           page_size: PAGE_SIZE,
@@ -366,6 +367,14 @@ export default function Inventory() {
               <option value="vencido">EOS vencidos</option>
               <option value="generico">EOS genéricos (comentario: no anunciado)</option>
               <option value="vigente">EOS vigentes</option>
+            </select>
+          </label>
+          <label className="space-y-2">
+            <span className="text-xs font-medium text-slate-600">Modelo</span>
+            <select value={filters.modelo} onChange={(e) => updateFilter("modelo", e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+              <option value="">Todos los modelos</option>
+              {options.modelo.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
         </div>
