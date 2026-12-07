@@ -130,16 +130,18 @@ def get_inventory(
         )""")
         params["q"] = f"%{q.strip().upper()}%"
 
-    # "No anunciado" tiene prioridad sobre la fecha del EOS.
+    # Una fecha EOS real manda sobre el comentario "No anunciado": el equipo se
+    # clasifica por su fecha. 2099-12-31 es un valor provisional, no una fecha real.
     generic = "POSITION('no anunciado' IN LOWER(COALESCE(comentario, ' '))) > 0"
-    not_generic = f"NOT ({generic})"
+    real_eos = "(eos IS NOT NULL AND eos <> DATE '2099-12-31')"
+    eos_vigente = f"({real_eos} AND eos >= CURRENT_DATE)"
+    eos_vencido = f"({real_eos} AND eos < CURRENT_DATE)"
     if eos == "generico":
         conditions.append(generic)
     elif eos == "vencido":
-        conditions.append(f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)")
+        conditions.append(eos_vencido)
     elif eos == "vigente":
-        # La fecha 2099-12-31 es un valor provisional, no un EOS real vigente.
-        conditions.append(f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')")
+        conditions.append(eos_vigente)
 
     where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
     offset = (page - 1) * page_size
@@ -149,15 +151,15 @@ def get_inventory(
     estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
     groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
               "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
-    # Mismas reglas que los filtros de Estado EOS (genérico y 2099-12-31 no cuentan como vigentes).
+    # Mismas reglas que los filtros de Estado EOS (la fecha real manda; 2099-12-31 no cuenta).
     metrics = {
         "activos": f"{estado_col} LIKE 'ACTIVO%'",
         "inactivos": f"{estado_col} LIKE 'INACTIVO%'",
-        "eos_vigentes": f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')",
-        "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
+        "eos_vigentes": eos_vigente,
+        "eos_vencidos": eos_vencido,
     }
     # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
-    # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
+    # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (sin fecha o 2099-12-31).
     metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
     # Obsoleto y cualquier otro estado.
     metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
