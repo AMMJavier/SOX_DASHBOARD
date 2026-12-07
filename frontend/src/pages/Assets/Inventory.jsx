@@ -62,6 +62,8 @@ const SUMMARY_DETAIL = [
   ["eos_vencidos", "EOS vencidos", "bg-red-500"],
   ["eos_sin_definir", "EOS sin definir", "bg-slate-300"],
 ];
+// Fecha provisional de "EOS sin definir" (EOS_SIN_DEFINIR en el backend).
+const EOS_SIN_DEFINIR = "2099-12-31";
 const PICK_GROUPS = { total: "Inventario total", fisico: "Hardware Físico", virtual: "Hardware Virtual", suscripciones: "Suscripciones" };
 const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
@@ -213,6 +215,11 @@ export default function Inventory() {
       const previous = key === "eos"
         ? String(selected[key] ?? "").slice(0, 10)
         : String(selected[key] ?? "").trim();
+      // EOS vacío = "EOS sin definir" (2099-12-31): así se deshace una fecha puesta por error.
+      if (key === "eos" && isBlankMarker(next)) {
+        if (previous && previous !== EOS_SIN_DEFINIR) changes.eos = EOS_SIN_DEFINIR;
+        continue;
+      }
       // Los campos vacíos o "-" no reemplazan valores existentes.
       if (isBlankMarker(next)) continue;
       if (next !== previous) changes[key] = next;
@@ -595,10 +602,19 @@ export default function Inventory() {
                         onChange={(e) => setDraft((current) => ({ ...current, [key]: e.target.value }))}
                         className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500" />
                     ) : (
-                      <input id={`asset-edit-${key}`} type={key === "eos" ? "date" : "text"}
-                        disabled={saving} value={draft?.[key] ?? ""}
-                        onChange={(e) => setDraft((current) => ({ ...current, [key]: e.target.value }))}
-                        className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500" />
+                      <>
+                        <input id={`asset-edit-${key}`} type={key === "eos" ? "date" : "text"}
+                          disabled={saving} value={draft?.[key] ?? ""}
+                          onChange={(e) => setDraft((current) => ({ ...current, [key]: e.target.value }))}
+                          className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500" />
+                        {key === "eos" && (
+                          <button type="button" disabled={saving}
+                            onClick={() => setDraft((current) => ({ ...current, eos: EOS_SIN_DEFINIR }))}
+                            className="mt-1 text-xs font-medium text-violet-600 hover:underline">
+                            Dejar EOS sin definir (2099-12-31)
+                          </button>
+                        )}
+                      </>
                     )
                   ) : (
                     <p className="mt-1 break-words text-sm font-semibold text-slate-800">{display(selected[key])}</p>

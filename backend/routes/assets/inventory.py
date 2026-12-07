@@ -262,9 +262,10 @@ def update_inventory_device(
         before = {str(k).lower(): v for k, v in current_row.items()}
         altered = {}
         for col, value in normalized.items():
-            # El guion, el campo vacío o EOS 2099 provisional se interpretan como
-            # "sin información nueva". Nunca borrar ni auditar por ese motivo.
-            if value is None or (col == "eos" and value == EOS_SIN_DEFINIR):
+            # El guion o el campo vacío se interpretan como "sin información nueva".
+            # En la edición web, EOS 2099-12-31 sí se aplica: es como se vuelve a
+            # "EOS sin definir" (p. ej. para deshacer una fecha puesta por error).
+            if value is None:
                 continue
             previous = before[col]
             if col == "eos" and isinstance(previous, datetime):
