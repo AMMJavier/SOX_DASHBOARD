@@ -123,12 +123,86 @@ def normalize_eos(value):
     raise ValueError(f"Formato EOS no reconocido: {value}")
 
 
+# MAC comparable: solo hexadecimales en mayúscula (40:f4:9f... = 40-F4-9F... = 40F49F...).
+SQL_MAC_NORMALIZADA = "REGEXP_REPLACE(UPPER(COALESCE(mac, '')), '[^0-9A-F]', '', 'g')"
+# Serial vacío o genérico: el equipo guardado aún no tiene serial confiable.
+SQL_SIN_SERIAL = "(serial IS NULL OR UPPER(TRIM(serial)) = ANY(:invalidos))"
+
+
+def normalize_mac(value):
+    mac = re.sub(r"[^0-9A-F]", "", str(value or "").upper())
+    # Una MAC real tiene 12 dígitos hexadecimales y no es todo ceros.
+    return mac if len(mac) == 12 and mac.strip("0") else ""
+
+
+def find_existing_device(db: Session, row: Dict[str, Any]):
+    """
+    Busca el equipo ya guardado que corresponde a la fila, en este orden:
+      1. Fabricante + Serial.
+      2. MAC, si el archivo no trae serial o el equipo guardado no lo tiene.
+      3. Nombre del dispositivo, si además la MAC no contradice.
+    Así un CSV con pocos campos y otro posterior con más campos actualizan
+    el mismo registro. Si hay duplicados previos se toma el ID más pequeño.
+    """
+    invalidos = sorted(INVALID_SERIALS | {"", "-"})
+    fabricante = str(row.get("fabricante") or "").strip().upper()
+    serial = str(row.get("serial") or "").strip().upper()
+    con_serial = fabricante not in invalidos and serial not in invalidos
+    mac = normalize_mac(row.get("mac"))
+    dispositivo = str(row.get("dispositivo") or "").strip().upper()
+
+    def first(where, params):
+        return db.execute(
+            text(f"""
+                SELECT * FROM inventario_dispositivos
+                WHERE {where}
+                ORDER BY id
+                LIMIT 1
+                FOR UPDATE
+            """),
+            {"invalidos": invalidos, **params},
+        ).mappings().first()
+
+    if con_serial:
+        found = first(
+            "UPPER(TRIM(fabricante)) = :fabricante AND UPPER(TRIM(serial)) = :serial",
+            {"fabricante": fabricante, "serial": serial},
+        )
+        if found is not None:
+            return found
+
+    # Con serial en el archivo, solo se completa un equipo guardado sin serial:
+    # dos seriales distintos son dos equipos distintos.
+    serial_compatible = "" if not con_serial else f" AND {SQL_SIN_SERIAL}"
+
+    if mac:
+        found = first(
+            f"{SQL_MAC_NORMALIZADA} = :mac{serial_compatible}",
+            {"mac": mac},
+        )
+        if found is not None:
+            return found
+
+    if dispositivo not in invalidos:
+        # Con MAC en el archivo, el guardado no puede tener otra MAC distinta.
+        mac_compatible = "" if not mac else f" AND LENGTH({SQL_MAC_NORMALIZADA}) <> 12"
+        found = first(
+            f"UPPER(TRIM(dispositivo)) = :dispositivo{serial_compatible}{mac_compatible}",
+            {"dispositivo": dispositivo},
+        )
+        if found is not None:
+            return found
+
+    return None
+
+
 def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
     """
     Inserta equipos nuevos o actualiza únicamente los campos
     modificados de equipos existentes.
 
-    La coincidencia se realiza mediante fabricante + serial.
+    La coincidencia se realiza con find_existing_device
+    (fabricante + serial, luego MAC, luego nombre del dispositivo).
     Las operaciones se confirman juntas desde el endpoint.
     """
 
@@ -139,27 +213,7 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
     }
 
     for row in rows:
-        # No fusionar equipos sin una identidad confiable.
-        # En esos casos cada fila se inserta como un activo independiente.
-        fabricante = str(row.get("fabricante") or "-").strip()
-        serial = str(row.get("serial") or "-").strip()
-        # Valores provisionales no identifican un activo de forma única.
-        invalid_identity_values = INVALID_SERIALS | {"", "-"}
-        identity_valid = (
-            fabricante.upper() not in invalid_identity_values
-            and serial.upper() not in invalid_identity_values
-        )
-        existing = None
-        if identity_valid:
-            existing = db.execute(
-                text("""
-                    SELECT * FROM inventario_dispositivos
-                    WHERE UPPER(TRIM(FABRICANTE)) = :fabricante
-                      AND UPPER(TRIM(SERIAL)) = :serial
-                    FOR UPDATE
-                """),
-                {"fabricante": fabricante.upper(), "serial": serial.upper()},
-            ).mappings().first()
+        existing = find_existing_device(db, row)
 
         # Normalizar los nombres de columnas devueltos por SQLAlchemy.
         if existing is not None:
