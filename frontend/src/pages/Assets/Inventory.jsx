@@ -65,7 +65,7 @@ const SUMMARY_DETAIL = [
 // Fecha provisional de "EOS sin definir" (EOS_SIN_DEFINIR en el backend).
 const EOS_SIN_DEFINIR = "2099-12-31";
 const PICK_GROUPS = { total: "Inventario total", fisico: "Hardware Físico", virtual: "Hardware Virtual", suscripciones: "Suscripciones" };
-const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
+const EMPTY_FILTERS = { q: "", eos_fecha: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
 const isBlankMarker = (value) =>
@@ -134,7 +134,7 @@ export default function Inventory() {
       try {
         const data = await getInventory({
           q: applied.q.trim(),
-          id: applied.id,
+          eos_fecha: applied.eos_fecha.trim(),
           serial: applied.serial,
           plataforma: applied.plataforma,
           tipo: applied.tipo,
@@ -335,18 +335,19 @@ export default function Inventory() {
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <label className="space-y-2">
-            <span className="text-xs font-medium text-slate-600">Dispositivo, serial, IP, fabricante, modelo o comentario</span>
+            <span className="text-xs font-medium text-slate-600">ID, dispositivo, serial, IP, fabricante, modelo o comentario</span>
             <div className="relative">
               <Search size={16} className="absolute left-3 top-3 text-slate-400" />
               <input value={filters.q} onChange={(e) => updateFilter("q", e.target.value)}
-                placeholder="Buscar dispositivo, modelo o comentario"
+                placeholder="Buscar por ID, dispositivo, modelo o comentario"
                 className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm outline-none focus:border-violet-400" />
             </div>
           </label>
           <label className="space-y-2">
-            <span className="text-xs font-medium text-slate-600">ID del dispositivo</span>
-            <input type="number" min="1" value={filters.id} onChange={(e) => updateFilter("id", e.target.value)}
-              placeholder="Buscar por ID exacto"
+            <span className="text-xs font-medium text-slate-600">Fecha EOS</span>
+            {/* Cualquier formato: 2099/11/30, 30/11/2099, 30-11-2099, 30/nov/2099 (el backend la interpreta). */}
+            <input value={filters.eos_fecha} onChange={(e) => updateFilter("eos_fecha", e.target.value)}
+              placeholder="2099/11/30, 30/11/2099 o 30/nov/2099"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-violet-400" />
           </label>
           <label className="space-y-2">

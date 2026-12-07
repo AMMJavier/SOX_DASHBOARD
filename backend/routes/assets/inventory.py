@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from database.assets_database import get_assets_db, set_audit_context
 from auth.dependencies import get_current_user
 from models import Usuario
-from .upload import validate_row, ALLOWED_COLUMNS, INVALID_SERIALS, EOS_SIN_DEFINIR
+from .upload import validate_row, ALLOWED_COLUMNS, INVALID_SERIALS, EOS_SIN_DEFINIR, normalize_eos
 
 router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
@@ -84,6 +84,8 @@ def get_inventory(
     fabricante: Optional[str] = None,
     modelo: Optional[str] = None,
     eos: Optional[str] = Query(default=None, pattern="^(vencido|generico|vigente)$"),
+    # Fecha EOS exacta en cualquier formato de la carga: 2099/11/30, 30/11/2099, 30/nov/2099...
+    eos_fecha: Optional[str] = Query(default=None, max_length=20),
     # Etiqueta clicada en las tarjetas del resumen: grupo (tarjeta) + detalle (etiqueta).
     # Filtra la tabla, pero no cambia los números de las tarjetas.
     grupo: Optional[str] = Query(default=None, pattern="^(total|fisico|virtual|suscripciones)$"),
@@ -111,12 +113,23 @@ def get_inventory(
             conditions.append(f"UPPER(TRIM({column})) = UPPER(TRIM(:{column}))")
             params[column] = value.strip()
 
+    if eos_fecha and eos_fecha.strip():
+        try:
+            parsed = normalize_eos(eos_fecha.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Fecha EOS no reconocida. Usa por ejemplo 2099/11/30, 30/11/2099 o 30/nov/2099.",
+            ) from exc
+        conditions.append("eos = :eos_fecha")
+        params["eos_fecha"] = parsed
+
     if serial and serial.strip():
         conditions.append("UPPER(TRIM(serial)) = :serial_exacto")
         params["serial_exacto"] = serial.strip().upper()
 
     if q and q.strip():
-        conditions.append("""(
+        conditions.append(f"""(
             UPPER(COALESCE(dispositivo, ' ')) LIKE :q OR
             UPPER(COALESCE(ip, ' ')) LIKE :q OR
             UPPER(COALESCE(mac, ' ')) LIKE :q OR
@@ -125,10 +138,13 @@ def get_inventory(
             UPPER(COALESCE(modelo, ' ')) LIKE :q OR
             UPPER(COALESCE(ciudad, ' ')) LIKE :q OR
             UPPER(COALESCE(localidad, ' ')) LIKE :q OR
-            UPPER(COALESCE(comentario, ' ')) LIKE :q OR
-            CAST(id AS TEXT) LIKE :q
+            UPPER(COALESCE(comentario, ' ')) LIKE :q
+            {"OR id = :q_id" if q.strip().isdigit() and len(q.strip()) <= 18 else ""}
         )""")
         params["q"] = f"%{q.strip().upper()}%"
+        # Un número busca también el ID exacto (no "contiene", para no traer 861, 1861, 8610...).
+        if q.strip().isdigit() and len(q.strip()) <= 18:
+            params["q_id"] = int(q.strip())
 
     # Una fecha EOS real manda sobre el comentario "No anunciado": el equipo se
     # clasifica por su fecha. 2099-12-31 es un valor provisional, no una fecha real.
