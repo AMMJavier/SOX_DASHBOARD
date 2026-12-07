@@ -84,6 +84,13 @@ def get_inventory(
     fabricante: Optional[str] = None,
     modelo: Optional[str] = None,
     eos: Optional[str] = Query(default=None, pattern="^(vencido|generico|vigente)$"),
+    # Etiqueta clicada en las tarjetas del resumen: grupo (tarjeta) + detalle (etiqueta).
+    # Filtra la tabla, pero no cambia los números de las tarjetas.
+    grupo: Optional[str] = Query(default=None, pattern="^(total|fisico|virtual|suscripciones)$"),
+    detalle: Optional[str] = Query(
+        default=None,
+        pattern="^(activos|inactivos|obsoletos|retirados|eos_vigentes|eos_vencidos|eos_sin_definir)$",
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
     db: Session = Depends(get_assets_db),
@@ -137,28 +144,40 @@ def get_inventory(
     where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
     offset = (page - 1) * page_size
 
+    # Tarjetas del resumen (grupos por infraestructura) y sus etiquetas (métricas).
+    infra = "UPPER(TRIM(COALESCE(infraestructura, '')))"
+    estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
+    groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
+              "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
+    # Mismas reglas que los filtros de Estado EOS (genérico y 2099-12-31 no cuentan como vigentes).
+    metrics = {
+        "activos": f"{estado_col} LIKE 'ACTIVO%'",
+        "inactivos": f"{estado_col} LIKE 'INACTIVO%'",
+        "eos_vigentes": f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')",
+        "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
+    }
+    # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
+    # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
+    metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
+    # Obsoleto y cualquier otro estado.
+    metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
+    metrics["eos_sin_definir"] = f"NOT ({metrics['eos_vigentes']} OR {metrics['eos_vencidos']})"
+
+    # Etiqueta clicada: solo filtra la tabla (las tarjetas usan where_sql sin ella).
+    selection = []
+    if grupo:
+        selection.append(groups["cloud" if grupo == "suscripciones" else grupo])
+    if detalle:
+        selection.append(metrics[detalle])
+    selection_sql = " AND ".join(f"({cond})" for cond in selection) if selection else "TRUE"
+    rows_where_sql = (where_sql + " AND " if where_sql else " WHERE ") + selection_sql
+
     try:
         # Total y desglose por infraestructura con los mismos filtros, en una sola consulta.
-        infra = "UPPER(TRIM(COALESCE(infraestructura, '')))"
-        estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
-        groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
-                  "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
-        # Mismas reglas que los filtros de Estado EOS (genérico y 2099-12-31 no cuentan como vigentes).
-        metrics = {
-            "activos": f"{estado_col} LIKE 'ACTIVO%'",
-            "inactivos": f"{estado_col} LIKE 'INACTIVO%'",
-            "eos_vigentes": f"({not_generic} AND eos IS NOT NULL AND eos >= CURRENT_DATE AND eos <> DATE '2099-12-31')",
-            "eos_vencidos": f"({not_generic} AND eos IS NOT NULL AND eos < CURRENT_DATE)",
-        }
-        # Lo que no entra arriba, para que cada par sume el total de la tarjeta:
-        # retirados, obsoletos (y cualquier otro estado) y EOS sin definir (no anunciado, sin fecha o 2099-12-31).
-        metrics["retirados"] = f"{estado_col} LIKE 'RETIRADO%'"
-        # Obsoleto y cualquier otro estado.
-        metrics["obsoletos"] = f"NOT ({metrics['activos']} OR {metrics['inactivos']} OR {metrics['retirados']})"
-        metrics["eos_sin_definir"] = f"NOT ({metrics['eos_vigentes']} OR {metrics['eos_vencidos']})"
         columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]
         columns += [f"COUNT(*) FILTER (WHERE ({cond}) AND {metric_cond}) AS {group}_{metric}"
                     for group, cond in groups.items() for metric, metric_cond in metrics.items()]
+        columns.append(f"COUNT(*) FILTER (WHERE {selection_sql}) AS seleccion")
         counts = db.execute(text(f"""
             SELECT {", ".join(columns)}
             FROM {TABLE}{where_sql}
@@ -166,12 +185,13 @@ def get_inventory(
 
         def _detail(group):
             return {metric: int(counts.get(f"{group}_{metric}") or 0) for metric in metrics}
-        total = int(counts.get("total") or 0)
+        # Registros que muestra la tabla (con la etiqueta clicada, si hay).
+        total = int(counts.get("seleccion") or 0)
         rows = db.execute(
             text(f"""
                 SELECT {SELECT_COLUMNS}
                 FROM {TABLE}
-                {where_sql}
+                {rows_where_sql}
                 ORDER BY id DESC
                 LIMIT :page_size OFFSET :offset
             """),
@@ -187,7 +207,7 @@ def get_inventory(
             },
             # Hardware físico (Fisica/Física), hardware virtual (Virtual) y suscripciones (Cloud).
             "resumen": {
-                "total": total,
+                "total": int(counts.get("total") or 0),
                 "fisico": int(counts.get("fisico") or 0),
                 "virtual": int(counts.get("virtual") or 0),
                 "suscripciones": int(counts.get("cloud") or 0),

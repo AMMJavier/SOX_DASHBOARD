@@ -62,6 +62,7 @@ const SUMMARY_DETAIL = [
   ["eos_vencidos", "EOS vencidos", "bg-red-500"],
   ["eos_sin_definir", "EOS sin definir", "bg-slate-300"],
 ];
+const PICK_GROUPS = { total: "Inventario total", fisico: "Hardware Físico", virtual: "Hardware Virtual", suscripciones: "Suscripciones" };
 const EMPTY_FILTERS = { q: "", id: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
@@ -80,6 +81,8 @@ export default function Inventory() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const [summary, setSummary] = useState(null);
+  // Tarjeta o etiqueta del resumen clicada: { grupo, detalle } filtra la tabla (no las tarjetas).
+  const [pick, setPick] = useState(null);
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
@@ -137,6 +140,8 @@ export default function Inventory() {
           localidad: applied.localidad,
           modelo: applied.modelo,
           eos: applied.eos,
+          grupo: pick?.grupo,
+          detalle: pick?.detalle,
           page,
           page_size: PAGE_SIZE,
         });
@@ -162,7 +167,7 @@ export default function Inventory() {
     }
     load();
     return () => { active = false; };
-  }, [applied, page, refresh]);
+  }, [applied, pick, page, refresh]);
 
   const types = options.tipo;
   const cities = options.ciudad;
@@ -235,7 +240,15 @@ export default function Inventory() {
     }
   };
 
+  // Un clic marca la tarjeta/etiqueta; otro clic en la misma la quita.
+  const togglePick = (grupo, detalle = "") => {
+    setPick((current) => current?.grupo === grupo && (current?.detalle ?? "") === detalle ? null : { grupo, detalle });
+    setPage(1);
+  };
+  const isPicked = (grupo, detalle = "") => pick?.grupo === grupo && (pick?.detalle ?? "") === detalle;
+
   const clearFilters = () => {
+    setPick(null);
     setFilters({ ...EMPTY_FILTERS });
     setApplied({ ...EMPTY_FILTERS });
     setPage(1);
@@ -273,30 +286,37 @@ export default function Inventory() {
       {/* Inventario total y su desglose por infraestructura (siguen los filtros aplicados). */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { label: "Inventario total", value: total, key: "total", icon: Database, color: "bg-blue-600" },
+          { label: "Inventario total", value: summary?.total ?? total, key: "total", icon: Database, color: "bg-blue-600" },
           { label: "Hardware Físico", value: summary?.fisico, key: "fisico", icon: HardDrive, color: "bg-emerald-600" },
           { label: "Hardware Virtual", value: summary?.virtual, key: "virtual", icon: Layers, color: "bg-violet-600" },
           { label: "Suscripciones", value: summary?.suscripciones, key: "suscripciones", icon: Cloud, color: "bg-sky-500" },
         ].map(({ label, value, key, icon: Icon, color }) => (
-          <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-full ${color} text-white`}>
-              <Icon size={24} />
-            </div>
-            <p className="text-sm font-medium text-slate-600">{label}</p>
-            <p className="mt-1 text-3xl font-bold text-slate-900">
-              {value == null ? "—" : Number(value).toLocaleString("es-EC")}
-            </p>
-            {/* Desglose de la tarjeta: estado del equipo y vigencia del EOS. */}
-            <dl className="mt-4 grid grid-flow-col grid-cols-2 grid-rows-4 gap-2 border-t border-slate-100 pt-3 text-xs">
+          <div key={label} className={`rounded-2xl border bg-white p-5 shadow-sm ${pick?.grupo === key ? "border-violet-300" : "border-slate-200"}`}>
+            {/* Clic en la cabecera: todos los equipos de la tarjeta. */}
+            <button type="button" onClick={() => togglePick(key)} title={`Ver ${label.toLowerCase()} en la tabla`}
+              className={`-m-2 block w-[calc(100%+1rem)] rounded-xl p-2 text-left transition hover:bg-slate-50 ${isPicked(key) ? "bg-violet-50 ring-2 ring-violet-400" : ""}`}>
+              <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-full ${color} text-white`}>
+                <Icon size={24} />
+              </div>
+              <p className="text-sm font-medium text-slate-600">{label}</p>
+              <p className="mt-1 text-3xl font-bold text-slate-900">
+                {value == null ? "—" : Number(value).toLocaleString("es-EC")}
+              </p>
+            </button>
+            {/* Desglose de la tarjeta: estado del equipo y vigencia del EOS. Cada etiqueta filtra la tabla. */}
+            <div className="mt-4 grid grid-flow-col grid-cols-2 grid-rows-4 gap-2 border-t border-slate-100 pt-3 text-xs">
               {SUMMARY_DETAIL.map(([metric, text, dot]) => (
-                <div key={metric} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
-                  <dt className="flex items-center gap-1.5 text-slate-500"><span className={`h-2 w-2 rounded-full ${dot}`} />{text}</dt>
-                  <dd className="font-bold text-slate-900">
+                <button type="button" key={metric} onClick={() => togglePick(key, metric)}
+                  title={`Ver ${text.toLowerCase()} de ${label.toLowerCase()} en la tabla`}
+                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                    isPicked(key, metric) ? "bg-violet-50 ring-2 ring-violet-400" : "bg-slate-50 hover:bg-slate-100"}`}>
+                  <span className="flex items-center gap-1.5 text-slate-500"><span className={`h-2 w-2 rounded-full ${dot}`} />{text}</span>
+                  <span className="font-bold text-slate-900">
                     {summary?.detalle?.[key]?.[metric] == null ? "—" : Number(summary.detalle[key][metric]).toLocaleString("es-EC")}
-                  </dd>
-                </div>
+                  </span>
+                </button>
               ))}
-            </dl>
+            </div>
           </div>
         ))}
       </div>
@@ -402,6 +422,15 @@ export default function Inventory() {
           <p className="mt-1 text-xs text-slate-500">
             Selecciona un registro para consultar su información completa.
           </p>
+          {pick && (
+            <button type="button" onClick={() => togglePick(pick.grupo, pick.detalle)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700 hover:bg-violet-100">
+              Mostrando: {PICK_GROUPS[pick.grupo]}
+              {pick.detalle && ` · ${SUMMARY_DETAIL.find(([metric]) => metric === pick.detalle)?.[1]}`}
+              {` (${Number(total).toLocaleString("es-EC")})`}
+              <X size={13} />
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
