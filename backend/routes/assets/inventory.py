@@ -323,3 +323,42 @@ def update_inventory_device(
     except SQLAlchemyError as exc:
         db.rollback()
         raise HTTPException(status_code=500, detail="No se pudo actualizar el activo.") from exc
+
+
+@router.delete("/inventory/{device_id}")
+def delete_inventory_device(
+    device_id: int,
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Elimina un activo (solo assets_admin; la web pide confirmación antes).
+
+    El trigger trg_inventario_dispositivos_audit registra el DELETE (dispositivo / serial).
+    Además se guarda en el historial una copia COMPLETA del registro (campo
+    'registro_completo', JSON) para poder restaurarlo si se eliminó por error.
+    """
+    if current.rol != "assets_admin":
+        raise HTTPException(status_code=403, detail="Solo Assets Admin puede eliminar activos.")
+    try:
+        set_audit_context(db, current.username, "ELIMINACION_WEB")
+        row = db.execute(
+            text(f"SELECT {SELECT_COLUMNS} FROM {TABLE} WHERE id = :device_id FOR UPDATE"),
+            {"device_id": device_id},
+        ).mappings().first()
+        if row is None:
+            db.rollback()
+            raise HTTPException(status_code=404, detail="El activo no existe o ya fue eliminado.")
+        db.execute(text(f"""
+            INSERT INTO inventario_dispositivos_log
+                (dispositivo_id, usuario, operacion, campo_modificado, valor_anterior, valor_nuevo, origen)
+            SELECT t.id, :usuario, 'DELETE', 'registro_completo', to_jsonb(t)::text, NULL, 'ELIMINACION_WEB'
+              FROM {TABLE} t WHERE t.id = :device_id
+        """), {"usuario": current.username, "device_id": device_id})
+        db.execute(text(f"DELETE FROM {TABLE} WHERE id = :device_id"), {"device_id": device_id})
+        db.commit()
+        return {"eliminado": True, "item": _serialize(row)}
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="No se pudo eliminar el activo.") from exc

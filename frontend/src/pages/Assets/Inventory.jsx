@@ -15,9 +15,10 @@ import {
   CheckCircle2,
   Layers,
   Cloud,
+  Trash2,
 } from "lucide-react";
 
-import { getInventory, getInventoryOptions, updateInventoryDevice } from "../../services/assets/catalog";
+import { deleteInventoryDevice, getInventory, getInventoryOptions, updateInventoryDevice } from "../../services/assets/catalog";
 import { readStoredUser } from "../../services/authSession";
 
 const FIELDS = [
@@ -91,6 +92,10 @@ export default function Inventory() {
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
   const [editSuccess, setEditSuccess] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState("");
   const canEdit = readStoredUser()?.rol === "assets_admin";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -190,7 +195,8 @@ export default function Inventory() {
   };
 
   const closeDevice = () => {
-    if (saving) return;
+    if (saving || deleting) return;
+    setConfirmDelete(false);
     setSelected(null);
     setDraft(null);
     setEditing(false);
@@ -244,6 +250,27 @@ export default function Inventory() {
       setEditError(err.message || "No se pudo actualizar el activo.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Eliminar: solo después de confirmar en la ventana emergente.
+  const deleteDevice = async () => {
+    if (!selected || !canEdit || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteInventoryDevice(selected.id);
+      setDeleteNotice(`Activo ${display(selected.dispositivo)} (ID ${selected.id}) eliminado. Queda registrado en el historial.`);
+      setConfirmDelete(false);
+      setSelected(null);
+      setEditing(false);
+      setDraft(null);
+      setRecords((current) => current.filter((item) => item.id !== selected.id));
+      setRefresh((value) => value + 1);
+    } catch (err) {
+      setDeleteError(err.message || "No se pudo eliminar el activo.");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -415,6 +442,16 @@ export default function Inventory() {
         </div>
       </form>
 
+      {deleteNotice && (
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">
+          <CheckCircle2 size={19} />
+          <span className="flex-1">{deleteNotice}</span>
+          <button type="button" onClick={() => setDeleteNotice("")} aria-label="Cerrar aviso" className="rounded p-1 hover:bg-emerald-100">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           <AlertTriangle size={19} />
@@ -562,6 +599,12 @@ export default function Inventory() {
                   <Pencil size={16} /> Editar activo
                 </button>
               )}
+              {canEdit && !editing && (
+                <button type="button" onClick={() => { setDeleteError(""); setConfirmDelete(true); }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">
+                  <Trash2 size={16} /> Eliminar activo
+                </button>
+              )}
               {canEdit && editing && (
                 <>
                   <button type="button" disabled={saving} onClick={saveDevice}
@@ -622,6 +665,40 @@ export default function Inventory() {
                   )}
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selected && confirmDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog" aria-modal="true" aria-labelledby="delete-asset-title">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <AlertTriangle size={22} />
+            </div>
+            <h3 id="delete-asset-title" className="mt-4 text-lg font-bold text-slate-900">¿Eliminar este activo?</h3>
+            <p className="mt-1 text-sm text-slate-600">
+              Se quitará del inventario. La eliminación queda registrada en el historial con tu usuario.
+            </p>
+            <dl className="mt-4 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-xl bg-slate-50 p-3 text-sm">
+              <dt className="text-slate-500">ID</dt><dd className="font-semibold text-slate-800">{selected.id}</dd>
+              <dt className="text-slate-500">Dispositivo</dt><dd className="break-words font-semibold text-slate-800">{display(selected.dispositivo)}</dd>
+              <dt className="text-slate-500">Serial</dt><dd className="break-words font-semibold text-slate-800">{display(selected.serial)}</dd>
+              <dt className="text-slate-500">IP</dt><dd className="break-words font-semibold text-slate-800">{display(selected.ip)}</dd>
+            </dl>
+            {deleteError && (
+              <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{deleteError}</p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" autoFocus disabled={deleting} onClick={() => setConfirmDelete(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                Cancelar
+              </button>
+              <button type="button" disabled={deleting} onClick={deleteDevice}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                <Trash2 size={16} /> {deleting ? "Eliminando..." : "Sí, eliminar"}
+              </button>
             </div>
           </div>
         </div>

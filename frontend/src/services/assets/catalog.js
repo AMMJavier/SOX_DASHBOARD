@@ -85,3 +85,11 @@ export async function getAllAssetLogs(params = {}, onProgress = () => {}) {
   }
   return result;
 }
+
+export async function deleteInventoryDevice(deviceId) {
+  const url = new URL(`${API_BASE}/inventory/${encodeURIComponent(deviceId)}`, window.location.origin);
+  const response = await authenticatedFetch(url, { method: "DELETE", headers: { Accept: "application/json" } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Error HTTP ${response.status}`);
+  return body;
+}
