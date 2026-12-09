@@ -93,3 +93,20 @@ export async function deleteInventoryDevice(deviceId) {
   if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Error HTTP ${response.status}`);
   return body;
 }
+
+// Descarga TODOS los activos que cumplan los filtros (para exportar), en páginas de 200
+// (máximo que acepta el backend). Se quitan repetidos por si cambia el inventario mientras tanto.
+export async function getAllInventory(params = {}, onProgress = () => {}) {
+  const pageSize = 200;
+  const first = await getInventory({ ...params, page: 1, page_size: pageSize });
+  const byId = new Map((first.items || []).map((item) => [item.id, item]));
+  const total = Number(first.pagination?.total || 0);
+  const pages = Number(first.pagination?.total_pages || 0);
+  onProgress(byId.size, total);
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await getInventory({ ...params, page, page_size: pageSize });
+    (next.items || []).forEach((item) => byId.set(item.id, item));
+    onProgress(byId.size, total);
+  }
+  return [...byId.values()];
+}

@@ -16,9 +16,13 @@ import {
   Layers,
   Cloud,
   Trash2,
+  FileSpreadsheet,
+  FileText,
 } from "lucide-react";
 
-import { deleteInventoryDevice, getInventory, getInventoryOptions, updateInventoryDevice } from "../../services/assets/catalog";
+import { deleteInventoryDevice, getAllInventory, getInventory, getInventoryOptions, updateInventoryDevice } from "../../services/assets/catalog";
+import { exportInventoryExcel, exportInventoryPdf } from "../../utils/assets/exportInventory";
+import { todayEcuador } from "../../utils/dateTime";
 import { readStoredUser } from "../../services/authSession";
 
 const FIELDS = [
@@ -66,6 +70,12 @@ const SUMMARY_DETAIL = [
 // Fecha provisional de "EOS sin definir" (EOS_SIN_DEFINIR en el backend).
 const EOS_SIN_DEFINIR = "2099-12-31";
 const PICK_GROUPS = { total: "Inventario total", fisico: "Hardware Físico", virtual: "Hardware Virtual", suscripciones: "Suscripciones" };
+// Nombre legible de cada filtro para el encabezado de las exportaciones.
+const FILTER_LABELS = {
+  q: "Búsqueda", eos_fecha: "Fecha EOS", serial: "Serial", plataforma: "Plataforma", tipo: "Tipo",
+  ciudad: "Ciudad", localidad: "Localidad", modelo: "Modelo", eos: "Estado EOS",
+};
+const EOS_LABELS = { vencido: "EOS vencidos", generico: "EOS genéricos", vigente: "EOS vigentes" };
 const EMPTY_FILTERS = { q: "", eos_fecha: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
@@ -97,6 +107,10 @@ export default function Inventory() {
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
   const canEdit = readStoredUser()?.rol === "assets_admin";
+  // Exportar Excel/PDF: solo administradores (general y de Assets); los viewer no ven los botones.
+  const canExport = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
+  const [exporting, setExporting] = useState("");
+  const [exportProgress, setExportProgress] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -175,6 +189,43 @@ export default function Inventory() {
     load();
     return () => { active = false; };
   }, [applied, pick, page, refresh]);
+
+  // Descarga lo que muestra la tabla (filtros aplicados y tarjeta clicada), no solo la página actual.
+  async function downloadInventory(format) {
+    if (exporting) return;
+    setExporting(format);
+    setExportProgress("Consultando el inventario...");
+    setError("");
+    try {
+      const params = {
+        ...Object.fromEntries(Object.entries(applied).map(([key, value]) => [key, String(value ?? "").trim()])),
+        grupo: pick?.grupo,
+        detalle: pick?.detalle,
+      };
+      const items = await getAllInventory(params, (downloaded, count) => {
+        setExportProgress(`Descargando activos: ${downloaded} de ${count}`);
+      });
+      if (!items.length) {
+        setError("No hay activos que coincidan con los filtros seleccionados.");
+        return;
+      }
+      const filtersText = [
+        ...Object.entries(FILTER_LABELS)
+          .filter(([key]) => params[key])
+          .map(([key, label]) => `${label}: ${key === "eos" ? EOS_LABELS[params.eos] || params.eos : params[key]}`),
+        ...(pick?.grupo ? [`Tarjeta: ${PICK_GROUPS[pick.grupo]}`] : []),
+        ...(pick?.detalle ? [`Detalle: ${SUMMARY_DETAIL.find(([key]) => key === pick.detalle)?.[1] ?? pick.detalle}`] : []),
+      ].join(" | ");
+      const name = `Assets_Inventario_${todayEcuador()}`;
+      if (format === "excel") await exportInventoryExcel(items, `${name}.xlsx`, filtersText);
+      else exportInventoryPdf(items, `${name}.pdf`, filtersText);
+    } catch (err) {
+      setError(err.message || "No fue posible exportar el inventario.");
+    } finally {
+      setExporting("");
+      setExportProgress("");
+    }
+  }
 
   const types = options.tipo;
   const cities = options.ciudad;
@@ -303,6 +354,19 @@ export default function Inventory() {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+        {canExport && (
+          <>
+            <button type="button" onClick={() => downloadInventory("excel")} disabled={!!exporting}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
+              <FileSpreadsheet size={17} /> {exporting === "excel" ? "Preparando Excel..." : "Exportar Excel"}
+            </button>
+            <button type="button" onClick={() => downloadInventory("pdf")} disabled={!!exporting}
+              className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50">
+              <FileText size={17} /> {exporting === "pdf" ? "Preparando PDF..." : "Exportar PDF"}
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={() => setRefresh((value) => value + 1)}
@@ -315,7 +379,12 @@ export default function Inventory() {
           />
           Actualizar
         </button>
+        </div>
       </div>
+
+      {exportProgress && (
+        <p role="status" className="rounded-xl bg-violet-50 p-3 text-sm text-violet-800">{exportProgress}</p>
+      )}
 
       {/* Inventario total y su desglose por infraestructura (siguen los filtros aplicados). */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
