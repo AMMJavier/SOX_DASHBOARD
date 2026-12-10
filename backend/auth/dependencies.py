@@ -12,6 +12,7 @@ from auth.session_service import get_valid_session
 SOX_ROLES = frozenset({"administrador", "gerencial", "desarrollador"})
 ASSETS_ROLES = frozenset({"administrador","assets_admin", "assets_viewer", "desarrollador"})
 ADMIN_ROLES = frozenset({"administrador", "assets_admin"})
+ACTIVOS_EXPUESTOS_ROLES = frozenset({"administrador", "desarrollador"})
 bearer_scheme = HTTPBearer(auto_error=False)
 
 def _print_session_rejection(db, session_id, username):
@@ -93,4 +94,10 @@ def require_assets_access(request: Request, user: Usuario = Depends(get_current_
         raise HTTPException(status_code=403, detail="No tiene acceso al módulo Assets")
     if user.rol == "assets_viewer" and request.method not in {"GET", "HEAD", "OPTIONS"}:
         raise HTTPException(status_code=403, detail="Rol Assets de sólo lectura")
+    return user
+
+
+def require_activos_expuestos_access(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ACTIVOS_EXPUESTOS_ROLES:
+        raise HTTPException(status_code=403, detail="No tiene acceso al módulo Activos expuestos")
     return user

@@ -1,0 +1,420 @@
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, X } from "lucide-react";
+
+import { cambiarEstadoCve, getCve, revisarCorrelacionCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { formatDateTime } from "../../utils/dateTime";
+import { APLICABILIDADES, CORRELACIONES, CorrelacionBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
+
+const show = (v) => (v === null || v === undefined || String(v).trim() === "" ? "—" : String(v));
+const isUrl = (v) => /^https?:\/\//i.test(String(v || ""));
+
+const EDIT_FIELDS = [
+  ["servicio_afectado", "Servicio afectado"],
+  ["producto_validado", "Producto validado"],
+  ["trama_version_afectada", "Trama de versión afectada"],
+  ["versiones_afectadas", "Versiones afectadas"],
+  ["version_corregida", "Versión corregida"],
+  ["accion_preventiva", "Acción preventiva"],
+  ["remediacion_definitiva", "Remediación definitiva"],
+  ["observacion", "Observación"],
+  ["criticidad", "Criticidad"],
+  ["exposicion", "Exposición"],
+  ["responsable_tecnico", "Responsable técnico"],
+  ["duenio_aplicacion", "Dueño del servicio / aplicación"],
+  ["proximo_paso", "Próximo paso / bloqueo"],
+];
+const SHORT_FIELDS = new Set(["criticidad", "exposicion", "responsable_tecnico", "duenio_aplicacion", "producto_validado"]);
+
+// Marcar como mitigado (verde o amarillo) exige evidencia; el backend lo valida igual.
+const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
+
+const EVENTOS = {
+  IMPORTACION: "Importación", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
+  CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
+};
+const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
+
+function Section({ title, children, right }) {
+  return (
+    <section className="rounded-2xl border border-slate-200 p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-slate-800">{title}</h3>
+        {right}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Dato({ label, value, wide }) {
+  return (
+    <div className={`rounded-xl bg-slate-50 p-3 ${wide ? "sm:col-span-2" : ""}`}>
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-1 whitespace-pre-line break-words text-sm text-slate-800">{show(value)}</p>
+    </div>
+  );
+}
+
+function JsonCambios({ value }) {
+  if (!value || typeof value !== "object") return <span className="text-slate-400">—</span>;
+  return (
+    <dl className="grid grid-cols-[auto,1fr] gap-x-2 text-xs">
+      {Object.entries(value).map(([k, v]) => (
+        <Fragment key={k}>
+          <dt className="font-semibold text-slate-600">{k.replaceAll("_", " ")}</dt>
+          <dd className="break-words text-slate-700">{v === null ? "—" : typeof v === "boolean" ? (v ? "sí" : "no") : ESTADOS_CVE[v]?.label ?? String(v)}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+/** Panel lateral «Ver detalle» de una fila de CVE. onChanged(item) actualiza la fila en la tabla. */
+export default function CveDrawer({ cveId, onClose, onChanged }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({});
+  const [verif, setVerif] = useState({ estado: "", evidencia: "", comentario: "" });
+  const [corr, setCorr] = useState({ correlacion_estado: "", aplicabilidad: "", motivo: "" });
+
+  const load = useCallback(() => {
+    getCve(cveId)
+      .then((r) => {
+        setData(r);
+        setCorr({ correlacion_estado: r.item.correlacion_estado, aplicabilidad: r.item.aplicabilidad, motivo: "" });
+        setError("");
+      })
+      .catch((err) => setError(err.message));
+  }, [cveId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  const item = data?.item;
+
+  const run = async (kind, fn, okMessage) => {
+    setBusy(kind);
+    setError("");
+    setNotice("");
+    try {
+      const r = await fn();
+      if (r?.item) onChanged?.(r.item);
+      setNotice(okMessage(r));
+      load();
+      return true;
+    } catch (err) {
+      setError(err.message);
+      if (String(err.message).includes("Otra persona")) load();
+      return false;
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const saveEdit = async () => {
+    const changes = {};
+    EDIT_FIELDS.forEach(([k]) => {
+      const next = String(draft[k] ?? "").trim();
+      if (next !== String(item[k] ?? "").trim()) changes[k] = next;
+    });
+    if (!Object.keys(changes).length) {
+      setEditing(false);
+      setNotice("No se detectaron cambios.");
+      return;
+    }
+    const ok = await run("editar", () => updateCve(item.id, changes, item.actualizado_en),
+      () => "Cambios guardados.");
+    if (ok) setEditing(false);
+  };
+
+  const saveVerif = async (e) => {
+    e.preventDefault();
+    const ok = await run("verificar", () => cambiarEstadoCve(item.id, { ...verif, version: item.actualizado_en }),
+      (r) => `Estado cambiado a «${ESTADOS_CVE[r.item.estado]?.label ?? r.item.estado}».`);
+    if (ok) setVerif({ estado: "", evidencia: "", comentario: "" });
+  };
+
+  const saveCorr = async (e) => {
+    e.preventDefault();
+    const ok = await run("correlacion", () => revisarCorrelacionCve(item.id, { ...corr, version: item.actualizado_en }),
+      () => "Revisión de correlación registrada.");
+    if (ok) setCorr((c) => ({ ...c, motivo: "" }));
+  };
+
+  const inputCls = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-rose-500";
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40" onClick={() => !busy && onClose()}>
+      <aside role="dialog" aria-modal="true" aria-label="Detalle del CVE" onClick={(e) => e.stopPropagation()}
+        className="h-full w-full max-w-3xl space-y-4 overflow-y-auto bg-white p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-rose-600">DETALLE DEL CVE · {show(item?.id_origen)}</p>
+            <h2 className="mt-1 break-words text-xl font-bold text-slate-900">{item ? item.cve_codigo ?? item.nombre_alerta : "Cargando…"}</h2>
+            {item && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <EstadoCveBadge fila={item} />
+                <CorrelacionBadge value={item.correlacion_estado} />
+                {item.criticidad && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{item.criticidad}{item.cvss != null ? ` · CVSS ${item.cvss}` : ""}</span>}
+                {item.accion_preventiva && (
+                  <span title="Indicador informativo: la acción está escrita, no implica que se haya verificado."
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Acción preventiva documentada
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <button type="button" onClick={onClose} disabled={!!busy} className="rounded-lg p-2 hover:bg-slate-100" aria-label="Cerrar">
+            <X size={22} />
+          </button>
+        </div>
+
+        {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {notice && (
+          <p role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+            <CheckCircle2 size={16} /> {notice}
+          </p>
+        )}
+
+        {item && (
+          <>
+            {item.estado in ESTADOS_CVE && (
+              <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                <b>Por qué este color:</b> {ESTADOS_CVE[item.estado].why}
+                {item.estado_reportado && <> Estado en el registro original: <b>{item.estado_reportado}</b>.</>}
+                {item.verificado_en && ` Último cambio manual ${formatDateTime(item.verificado_en)} por ${item.verificado_por}.`}
+              </p>
+            )}
+
+            {(item.correlacion_estado === "INCONSISTENTE" || data.mismo_cve.length > 0 || !item.cve_codigo) && (
+              <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  {!item.cve_codigo && <p>Alerta sin CVE concreto: se necesita boletín o CVE del proveedor antes de correlacionar versiones.</p>}
+                  {item.correlacion_estado === "INCONSISTENTE" && <p>Producto o servicio inconsistente con el CVE: revisar antes de confirmar aplicabilidad.</p>}
+                  {data.mismo_cve.length > 0 && (
+                    <p>Este CVE también figura en: {data.mismo_cve.map((m) => `${m.id_origen} (${m.producto_validado ?? m.servicio_afectado})`).join(", ")}.</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <Section
+              title="Versiones y acciones"
+              right={!editing ? (
+                <button type="button" onClick={() => { setDraft(Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, item[k] ?? ""]))); setEditing(true); setNotice(""); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700">
+                  <Pencil size={14} /> Editar
+                </button>
+              ) : (
+                <div className="flex gap-2">
+                  <button type="button" onClick={saveEdit} disabled={!!busy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                    <Save size={14} /> {busy === "editar" ? "Guardando…" : "Guardar"}
+                  </button>
+                  <button type="button" onClick={() => setEditing(false)} disabled={!!busy}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 disabled:opacity-50">Cancelar</button>
+                </div>
+              )}
+            >
+              {editing ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <p className="text-xs text-slate-500 sm:col-span-2">El estado se cambia en la sección «Cambiar estado», con motivo.</p>
+                  {EDIT_FIELDS.map(([k, label]) => (
+                    <label key={k} className={`space-y-1 ${SHORT_FIELDS.has(k) ? "" : "sm:col-span-2"}`}>
+                      <span className="text-xs font-medium text-slate-500">{label}</span>
+                      {SHORT_FIELDS.has(k) ? (
+                        <input value={draft[k]} disabled={!!busy} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className={inputCls} />
+                      ) : (
+                        <textarea rows={k === "observacion" ? 6 : 3} value={draft[k]} disabled={!!busy}
+                          onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className={inputCls} />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Dato label="Servicio afectado" value={item.servicio_afectado} wide />
+                  <Dato label="Trama de versión afectada" value={item.trama_version_afectada} wide />
+                  <Dato label="Versiones afectadas" value={item.versiones_afectadas} />
+                  <Dato label="Versión corregida" value={item.version_corregida} />
+                  <Dato label="Acción preventiva" value={item.accion_preventiva} wide />
+                  <Dato label="Remediación definitiva" value={item.remediacion_definitiva} wide />
+                  <Dato label="Observación" value={item.observacion} wide />
+                </div>
+              )}
+            </Section>
+
+            <Section title="Datos de origen y correlación">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Dato label="CVE / alerta (original)" value={item.nombre_alerta} />
+                <Dato label="Producto o componente (original)" value={item.producto_componente} />
+                <Dato label="Producto validado" value={item.producto_validado} />
+                <Dato label="Revisión" value={item.revision} />
+                <Dato label="Aplicabilidad" value={APLICABILIDADES[item.aplicabilidad] ?? item.aplicabilidad} />
+                <Dato label="Exposición" value={item.exposicion} />
+                <Dato label="Responsable técnico" value={item.responsable_tecnico} />
+                <Dato label="Dueño del servicio / aplicación" value={item.duenio_aplicacion} />
+                <Dato label="Dependencia / coordinación" value={item.dependencia} />
+                <Dato label="Fecha de detección" value={item.fecha_deteccion} />
+                <Dato label="Próximo paso / bloqueo" value={item.proximo_paso} wide />
+                <Dato label="Observación de correlación" value={item.observacion_correlacion} wide />
+              </div>
+            </Section>
+
+            <Section title="Cambiar estado">
+              <div className="mb-3 grid gap-2 text-xs sm:grid-cols-2">
+                <Dato label="Evidencia vigente" value={item.evidencia_referencia} wide />
+                <Dato label="Cambiado por" value={item.verificado_por} />
+                <Dato label="Cambiado en" value={item.verificado_en ? formatDateTime(item.verificado_en) : null} />
+              </div>
+              <form onSubmit={saveVerif} className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1 sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-500">Nuevo estado</span>
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                    {ORDEN_ESTADOS.map((e) => {
+                      const x = ESTADOS_CVE[e];
+                      const actual = item.estado === e;
+                      const selected = verif.estado === e;
+                      return (
+                        <button key={e} type="button" disabled={!!busy || actual} title={x.why}
+                          onClick={() => setVerif((v) => ({ ...v, estado: e }))}
+                          className={`flex items-center gap-2 rounded-lg border px-2 py-2 text-left text-xs font-semibold disabled:cursor-not-allowed ${
+                            selected ? "border-slate-900 ring-2 ring-slate-300" : "border-slate-200 hover:bg-slate-50"} ${actual ? "opacity-50" : ""}`}>
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${x.dot}`} />
+                          <span>{x.label}{actual ? " (actual)" : ""}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {CON_EVIDENCIA.has(verif.estado) && (
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-xs font-medium text-slate-500">Evidencia (ticket, enlace o documento) *</span>
+                    <input value={verif.evidencia} disabled={!!busy} onChange={(e) => setVerif((v) => ({ ...v, evidencia: e.target.value }))}
+                      placeholder="Ej.: RITM0012345, informe de escaneo del 09/12, captura en SharePoint…" className={inputCls} />
+                  </label>
+                )}
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-500">Motivo *</span>
+                  <textarea rows={2} value={verif.comentario} disabled={!!busy} onChange={(e) => setVerif((v) => ({ ...v, comentario: e.target.value }))} className={inputCls} />
+                </label>
+                <div className="sm:col-span-2 flex justify-end">
+                  <button type="submit" disabled={!!busy || !verif.estado}
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    {busy === "verificar" ? "Guardando…" : "Cambiar estado"}
+                  </button>
+                </div>
+              </form>
+            </Section>
+
+            <Section title="Revisión de correlación">
+              <form onSubmit={saveCorr} className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">Correlación</span>
+                  <select value={corr.correlacion_estado} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, correlacion_estado: e.target.value }))} className={inputCls}>
+                    {Object.entries(CORRELACIONES).map(([v, x]) => <option key={v} value={v}>{x.label}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">Aplicabilidad</span>
+                  <select value={corr.aplicabilidad} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, aplicabilidad: e.target.value }))} className={inputCls}>
+                    {Object.entries(APLICABILIDADES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-500">Motivo / justificación *</span>
+                  <textarea rows={2} value={corr.motivo} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, motivo: e.target.value }))}
+                    placeholder="Ej.: versión instalada fuera del rango según advisory del fabricante…" className={inputCls} />
+                </label>
+                <div className="sm:col-span-2 flex justify-end">
+                  <button type="submit" disabled={!!busy}
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    {busy === "correlacion" ? "Registrando…" : "Registrar revisión"}
+                  </button>
+                </div>
+              </form>
+            </Section>
+
+            <Section title={`Activos correlacionados (${data.activos.length})`}>
+              {data.activos.length === 0 ? (
+                <p className="text-sm text-slate-500">Sin activos relacionados en el seguimiento.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500">
+                      <tr><th className="px-2 py-2">Equipo</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Producto detectado</th><th className="px-2 py-2">Versión</th><th className="px-2 py-2">Inventario</th></tr>
+                    </thead>
+                    <tbody>
+                      {data.activos.map((a) => (
+                        <tr key={a.id} className="border-t border-slate-100" title={a.justificacion ?? ""}>
+                          <td className="px-2 py-1.5 font-semibold text-slate-800">{a.equipo}</td>
+                          <td className="px-2 py-1.5 text-slate-600">{show(a.ip)}</td>
+                          <td className="px-2 py-1.5 text-slate-600">{show(a.producto_detectado)}</td>
+                          <td className="px-2 py-1.5 text-slate-600">{show(a.version_detectada)}</td>
+                          <td className="px-2 py-1.5">
+                            {a.en_inventario ? (
+                              <Link to={`/activos-expuestos/inventario?equipo=${encodeURIComponent(a.equipo)}`} className="font-semibold text-rose-600 hover:underline">Ver</Link>
+                            ) : <span className="text-slate-400">No figura</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+
+            <Section title="Fuentes">
+              {data.fuentes.length === 0 ? <p className="text-sm text-slate-500">Sin fuente pública registrada.</p> : (
+                <ul className="space-y-1 text-sm">
+                  {data.fuentes.map((f) => (
+                    <li key={f.id} className="break-all">
+                      {isUrl(f.url) ? (
+                        <a href={f.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-rose-600 hover:underline">
+                          {f.url} <ExternalLink size={12} />
+                        </a>
+                      ) : f.url}
+                      <span className="text-xs text-slate-500"> · {show(f.proveedor)} · consultado {show(f.fecha_consulta && String(f.fecha_consulta).slice(0, 10))}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Section>
+
+            <Section title="Historial">
+              {data.auditoria.length === 0 ? <p className="text-sm text-slate-500">Sin movimientos.</p> : (
+                <ol className="space-y-2">
+                  {data.auditoria.map((a) => (
+                    <li key={a.id} className="rounded-xl border border-slate-100 p-3">
+                      <p className="text-xs text-slate-500">
+                        <b className="text-slate-800">{eventoLabel(a.evento)}</b> · {formatDateTime(a.fecha)} · {a.usuario ?? "—"}
+                      </p>
+                      {a.comentario && <p className="mt-1 whitespace-pre-line text-xs text-slate-700">{a.comentario}</p>}
+                      {(a.anterior || a.nuevo) && (
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          <div className="rounded-lg bg-red-50 p-2"><p className="mb-1 text-[11px] font-semibold text-red-700">Antes</p><JsonCambios value={a.anterior} /></div>
+                          <div className="rounded-lg bg-emerald-50 p-2"><p className="mb-1 text-[11px] font-semibold text-emerald-700">Después</p><JsonCambios value={a.nuevo} /></div>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </Section>
+          </>
+        )}
+      </aside>
+    </div>
+  );
+}

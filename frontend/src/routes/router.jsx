@@ -16,6 +16,7 @@ import { soxRoutes } from "./routerSox";
 import { assetsRoutes } from "./routerAssets";
 import { networkRoutes } from "./routerNetwork";
 import { maintenanceRoutes } from "./routerMaintenance";
+import { activosExpuestosRoutes } from "./routerActivosExpuestos";
 
 export default function AppRouter() {
   return (
@@ -47,6 +48,7 @@ export default function AppRouter() {
         {assetsRoutes}
         {networkRoutes}
         {maintenanceRoutes}
+        {activosExpuestosRoutes}
 
         {/* REDIRECCIONES GENERALES */}
         <Route

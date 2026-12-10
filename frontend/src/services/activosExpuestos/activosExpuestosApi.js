@@ -1,0 +1,105 @@
+import { authenticatedFetch, API_BASE_URL } from "../apiFetch";
+
+// Endpoints del backend: backend/routes/activos_expuestos
+// Tabla: public.aplicaciones_expuestas_activos
+const BASE_URL = `${API_BASE_URL}/activos-expuestos`;
+
+async function request(endpoint, options = {}) {
+  const response = await authenticatedFetch(`${BASE_URL}${endpoint}`, {
+    ...options,
+    headers: { Accept: "application/json", ...options.headers },
+  });
+  if (!response.ok) {
+    let detail = `Error HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      detail = typeof body.detail === "string" ? body.detail : detail;
+    } catch {
+      // La respuesta no contiene JSON.
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+function buildQuery(params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      query.set(key, String(value));
+    }
+  });
+  const result = query.toString();
+  return result ? `?${result}` : "";
+}
+
+/** GET /activos-expuestos/dashboard — etiquetas de la vista Resumen. */
+export const getResumen = () => request("/dashboard");
+
+/** GET /activos-expuestos/dashboard/graficos — datos de los gráficos estadísticos. */
+export const getGraficos = () => request("/dashboard/graficos");
+
+/** GET /activos-expuestos/dashboard/servidores — un renglón por equipo. */
+export const getServidoresYDominios = (filters = {}) =>
+  request(`/dashboard/servidores${buildQuery(filters)}`);
+
+/** GET /activos-expuestos/inventario — filas paginadas con filtros. */
+export const getInventario = (filters = {}) => request(`/inventario${buildQuery(filters)}`);
+
+const jsonBody = (method, body) => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+/** POST /activos-expuestos/inventario — alta rápida de una fila (Equipo obligatorio). */
+export const createFila = (values) => request("/inventario", jsonBody("POST", values));
+
+/** PATCH /activos-expuestos/inventario/{id} — edita los campos enviados (queda en el historial). */
+export const updateFila = (id, changes) => request(`/inventario/${id}`, jsonBody("PATCH", changes));
+
+/** DELETE /activos-expuestos/inventario/{id} — elimina la fila (el historial guarda una copia). */
+export const deleteFila = (id) => request(`/inventario/${id}`, { method: "DELETE" });
+
+/**
+ * POST /activos-expuestos/cargas — agrega un .xlsx o .csv (delimitador detectado por el backend).
+ * Los equipos que ya existen en la tabla se omiten. simular=true solo lee el archivo.
+ */
+export function uploadArchivo(file, { simular = false } = {}) {
+  const form = new FormData();
+  form.append("file", file);
+  return request(`/cargas${buildQuery({ simular: simular ? "true" : "" })}`, { method: "POST", body: form });
+}
+
+/** GET /activos-expuestos/historial — un renglón por equipo con su último movimiento. */
+export const getHistorial = (filters = {}) => request(`/historial${buildQuery(filters)}`);
+
+/** GET /activos-expuestos/historial/detalle — todos los movimientos de un equipo. */
+export const getHistorialEquipo = (equipo, filters = {}) =>
+  request(`/historial/detalle${buildQuery({ ...filters, equipo })}`);
+
+// ---------------------------------------------------------------------------
+// CVEs (backend/routes/activos_expuestos/cves.py). El estado lo calcula siempre el backend.
+// ---------------------------------------------------------------------------
+
+/** GET /activos-expuestos/cves — listado paginado con filtros y conteos por estado. */
+export const getCves = (filters = {}) => request(`/cves${buildQuery(filters)}`);
+
+/** GET /activos-expuestos/cves/{id} — detalle con activos, fuentes y auditoría. */
+export const getCve = (id) => request(`/cves/${id}`);
+
+/** PATCH /activos-expuestos/cves/{id} — textos editables; version = actualizado_en mostrado. */
+export const updateCve = (id, changes, version) => request(`/cves/${id}`, jsonBody("PATCH", { ...changes, version }));
+
+/** POST /activos-expuestos/cves/{id}/estado — estado, comentario (motivo), evidencia si es mitigado. */
+export const cambiarEstadoCve = (id, body) => request(`/cves/${id}/estado`, jsonBody("POST", body));
+
+/** POST /activos-expuestos/cves/{id}/correlacion — correlacion_estado, aplicabilidad, motivo. */
+export const revisarCorrelacionCve = (id, body) => request(`/cves/${id}/correlacion`, jsonBody("POST", body));
+
+/** POST /activos-expuestos/cves/importar — Excel de seguimiento; simular=true solo previsualiza. */
+export function importarCves(file, { simular = false } = {}) {
+  const form = new FormData();
+  form.append("file", file);
+  return request(`/cves/importar${buildQuery({ simular: simular ? "true" : "" })}`, { method: "POST", body: form });
+}

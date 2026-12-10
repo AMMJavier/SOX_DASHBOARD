@@ -14,6 +14,17 @@ from auth.dependencies import require_sox_access, require_assets_access
 from routes.sox import router as sox_router
 from routes.assets import router as assets_router
 
+# Módulo nuevo: si falla al cargar (archivo faltante, dependencia, etc.) la API
+# sigue arrancando sin él, para no bloquear el login ni los demás módulos.
+try:
+    from auth.dependencies import require_activos_expuestos_access
+    from routes.activos_expuestos import router as activos_expuestos_router
+except Exception as exc:  # noqa: BLE001
+    import traceback
+    print(f"[activos-expuestos] módulo deshabilitado, no se pudo cargar: {exc!r}")
+    traceback.print_exc()
+    activos_expuestos_router = None
+
 app = FastAPI(title="HITSS / SOX Dashboard API", version="1.1.0", swagger_ui_parameters={"defaultModelsExpandDepth": -1})
 
 # Exigir una lista precisa de orígenes para habilitar cookies/credenciales.
@@ -33,6 +44,8 @@ app.include_router(users_router)
 # No cambiar las rutas internas: son consumidas por el frontend actual.
 app.include_router(sox_router, dependencies=[Depends(require_sox_access)])
 app.include_router(assets_router, dependencies=[Depends(require_assets_access)])
+if activos_expuestos_router is not None:
+    app.include_router(activos_expuestos_router, dependencies=[Depends(require_activos_expuestos_access)])
 
 @app.get("/", tags=["Salud"])
 def root():

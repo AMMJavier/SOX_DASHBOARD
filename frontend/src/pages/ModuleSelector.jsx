@@ -3,6 +3,7 @@ import {
   Boxes,
   Construction,
   Network,
+  Radar,
   ShieldCheck,
   Wrench,
 } from "lucide-react";
@@ -49,6 +50,16 @@ const modules = [
     path: "/maintenance",
     enabled: true,
     color: "bg-amber-500",
+  },
+  {
+    id: "activos_expuestos",
+    title: "Activos expuestos",
+    description:
+      "Servidores y dominios expuestos, cobertura WAF, responsables y CVEs.",
+    icon: Radar,
+    path: "/activos-expuestos/dashboard",
+    enabled: true,
+    color: "bg-rose-600",
   },
 ];
 

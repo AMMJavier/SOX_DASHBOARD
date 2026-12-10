@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { AppWindow, CheckCircle2, Globe, Plus, RefreshCw, Server, Shapes, Upload, X } from "lucide-react";
+
+import ActivosTable from "../../components/ActivosExpuestos/ActivosTable";
+import FilaDrawer from "../../components/ActivosExpuestos/FilaDrawer";
+import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
+import Pagination from "../../components/common/Pagination";
+import { getInventario } from "../../services/activosExpuestos/activosExpuestosApi";
+
+// Mismo orden que public.aplicaciones_expuestas_activos; comentario al final.
+const COLUMNS = [
+  "equipo", "dominio", "ip_waf", "ip_publica", "ip_principal",
+  "aplicacion", "version", "fabricante", "tipo", "ruta", "comentario",
+];
+
+const FILTER_KEYS = ["q", "equipo", "tipo", "waf", "dominio", "comentario"];
+// Filtros que ponen las etiquetas de las tarjetas (un clic los aplica, otro los quita).
+const PICK_KEYS = ["waf", "dominio", "comentario", "tipo"];
+const PAGE_SIZE = 25;
+const NETWORK_FIELDS = ["equipo", "dominio", "ip_waf", "ip_publica", "ip_principal"];
+
+const fmt = (value) => (value == null ? "—" : Number(value).toLocaleString("es-EC"));
+
+// Tarjetas informativas (mismo estilo que Inventario de Assets).
+function buildCards(r) {
+  return [
+    {
+      key: "equipos", label: "Equipos expuestos", value: r?.equipos?.total, icon: Server, color: "bg-rose-600",
+      params: {},
+      detail: [
+        { label: "Con WAF", dot: "bg-cyan-500", value: r?.equipos?.con_waf, params: { waf: "con" } },
+        { label: "Sin WAF", dot: "bg-red-500", value: r?.equipos?.sin_waf, params: { waf: "sin" } },
+        { label: "Con dominio", dot: "bg-blue-500", value: r?.equipos?.con_dominio, params: { dominio: "con" } },
+        { label: "Sin dominio", dot: "bg-slate-300", value: r?.equipos?.sin_dominio, params: { dominio: "sin" } },
+      ],
+    },
+    {
+      key: "aplicaciones", label: "Aplicaciones registradas", value: r?.aplicaciones?.total, icon: AppWindow, color: "bg-emerald-600",
+      params: {},
+      detail: [
+        { label: "Con WAF", dot: "bg-cyan-500", value: r?.aplicaciones?.con_waf, params: { waf: "con" } },
+        { label: "Sin WAF", dot: "bg-red-500", value: r?.aplicaciones?.sin_waf, params: { waf: "sin" } },
+        { label: "Con comentario", dot: "bg-amber-400", value: r?.aplicaciones?.con_comentario, params: { comentario: "con" } },
+        { label: "Sin comentario", dot: "bg-slate-300", value: r?.aplicaciones?.sin_comentario, params: { comentario: "sin" } },
+      ],
+    },
+    {
+      key: "dominios", label: "Dominios", value: r?.dominios?.total, icon: Globe, color: "bg-blue-600",
+      params: { dominio: "con" },
+      detail: [
+        { label: "Con WAF", dot: "bg-cyan-500", value: r?.dominios?.con_waf, params: { dominio: "con", waf: "con" } },
+        { label: "Sin WAF", dot: "bg-red-500", value: r?.dominios?.sin_waf, params: { dominio: "con", waf: "sin" } },
+      ],
+    },
+    {
+      key: "tipos", label: "Tipos de aplicación", value: r?.tipos?.total, icon: Shapes, color: "bg-violet-600",
+      params: {},
+      detail: (r?.tipos?.top ?? []).map((t, i) => ({
+        label: t.tipo, dot: ["bg-violet-500", "bg-fuchsia-400", "bg-indigo-400", "bg-purple-300"][i], value: t.total, params: { tipo: t.tipo },
+      })),
+    },
+  ];
+}
+
+export default function Inventario() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, searchParams.get(k) || ""]));
+  const page = Number(searchParams.get("page") || 1);
+  const [search, setSearch] = useState(filters.q);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const queryKey = searchParams.toString();
+
+  const load = useCallback(() => {
+    setLoading(true);
+    const params = Object.fromEntries(new URLSearchParams(queryKey));
+    getInventario({ ...params, page_size: PAGE_SIZE })
+      .then((r) => { setData(r); setError(""); })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [queryKey]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const updateParams = useCallback((changes) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      Object.entries(changes).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+      if (!("page" in changes)) next.delete("page");
+      return next;
+    });
+  }, [setSearchParams]);
+
+  // Búsqueda con pequeña espera para no consultar en cada tecla.
+  useEffect(() => {
+    if (search === filters.q) return undefined;
+    const timer = setTimeout(() => updateParams({ q: search }), 350);
+    return () => clearTimeout(timer);
+  }, [search, filters.q, updateParams]);
+
+  const isPicked = (params) =>
+    Object.keys(params).length > 0 && PICK_KEYS.every((k) => (params[k] || "") === filters[k]);
+  const togglePick = (params) => {
+    const off = isPicked(params) || !Object.keys(params).length;
+    updateParams(Object.fromEntries(PICK_KEYS.map((k) => [k, off ? "" : params[k] || ""])));
+  };
+
+  // Alta rápida: si hay un equipo filtrado, el formulario trae sus datos de red.
+  const plantilla = filters.equipo && data?.items?.length
+    ? Object.fromEntries(NETWORK_FIELDS.map((k) => [k, data.items[0][k] ?? ""]))
+    : undefined;
+
+  const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
+  const hasFilters = FILTER_KEYS.some((k) => filters[k]);
+  const cards = buildCards(data?.resumen);
+
+  return (
+    <div className="space-y-6 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-rose-600">Activos expuestos</p>
+          <h1 className="mt-1 text-3xl font-bold text-slate-900">Inventario</h1>
+          <p className="mt-2 text-sm text-slate-500">
+            Aplicaciones instaladas en los equipos expuestos. Haz clic en un registro para editarlo o eliminarlo.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/activos-expuestos/upload"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            <Upload size={17} /> Cargar archivo
+          </Link>
+          <button type="button" onClick={() => { setNotice(""); setCreating(true); }}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700">
+            <Plus size={17} /> Nuevo registro
+          </button>
+          <button type="button" onClick={load} disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
+            <RefreshCw size={17} className={loading ? "animate-spin" : ""} /> Actualizar
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(({ key, label, value, icon: Icon, color, params, detail }) => (
+          <div key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <button type="button" onClick={() => togglePick(params)}
+              title={Object.keys(params).length ? `Ver ${label.toLowerCase()} en la tabla` : "Quitar el filtro de las etiquetas"}
+              className={`-m-2 block w-[calc(100%+1rem)] rounded-xl p-2 text-left transition hover:bg-slate-50 ${isPicked(params) ? "bg-rose-50 ring-2 ring-rose-400" : ""}`}>
+              <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-full ${color} text-white`}>
+                <Icon size={24} />
+              </div>
+              <p className="text-sm font-medium text-slate-600">{label}</p>
+              <p className="mt-1 text-3xl font-bold text-slate-900">{fmt(value)}</p>
+            </button>
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+              {detail.map((d) => (
+                <button type="button" key={d.label} onClick={() => togglePick(d.params)}
+                  title={`Ver ${d.label.toLowerCase()} en la tabla`}
+                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                    isPicked(d.params) ? "bg-rose-50 ring-2 ring-rose-400" : "bg-slate-50 hover:bg-slate-100"}`}>
+                  <span className="flex min-w-0 items-center gap-1.5 text-slate-500">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${d.dot}`} />
+                    <span className="truncate">{d.label}</span>
+                  </span>
+                  <span className="font-bold text-slate-900">{fmt(d.value)}</span>
+                </button>
+              ))}
+              {detail.length === 0 && <p className="col-span-2 px-1 text-slate-400">Sin datos.</p>}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-end gap-4 rounded-2xl border border-slate-200 bg-white p-4">
+        <label className="flex min-w-64 flex-[2] flex-col gap-1 text-xs font-bold text-slate-500">
+          Buscar
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Equipo, dominio, IP, aplicación, versión, comentario…"
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-800"
+          />
+        </label>
+        <Select label="Equipo" value={filters.equipo} onChange={(v) => updateParams({ equipo: v })} options={data?.opciones?.equipo || []} />
+        <Select label="Tipo" value={filters.tipo} onChange={(v) => updateParams({ tipo: v })} options={data?.opciones?.tipo || []} />
+        <Select
+          label="WAF"
+          value={filters.waf}
+          onChange={(v) => updateParams({ waf: v })}
+          options={[]}
+          extra={[{ value: "con", label: "Con WAF" }, { value: "sin", label: "Sin WAF" }]}
+        />
+        {hasFilters && (
+          <button
+            type="button"
+            onClick={() => { setSearch(""); setSearchParams(new URLSearchParams()); }}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          >
+            Limpiar filtros
+          </button>
+        )}
+      </div>
+
+      {notice && (
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">
+          <CheckCircle2 size={19} />
+          <span className="flex-1">{notice}</span>
+          <button type="button" onClick={() => setNotice("")} aria-label="Cerrar aviso" className="rounded p-1 hover:bg-emerald-100">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      <ErrorBox message={error} />
+      <p className="text-sm text-slate-500">{data ? `${data.total.toLocaleString("es-EC")} registros` : ""}</p>
+      <ActivosTable
+        items={data?.items || []}
+        columns={COLUMNS}
+        loading={loading}
+        onRowClick={(row) => { setNotice(""); setSelected(row); }}
+        emptyMessage={hasFilters ? "Ningún registro coincide con los filtros." : "La tabla aplicaciones_expuestas_activos está vacía."}
+      />
+      <Pagination currentPage={page} totalPages={totalPages} onPageChange={(p) => updateParams({ page: String(p) })} />
+
+      {selected && (
+        <FilaDrawer
+          key={selected.id}
+          fila={selected}
+          onClose={() => setSelected(null)}
+          onSaved={(item) => {
+            setSelected(item);
+            load();
+          }}
+          onDeleted={(fila) => {
+            setSelected(null);
+            setNotice(`Registro de ${fila.equipo} (${fila.aplicacion || "sin aplicación"}) eliminado. Queda en el historial de cambios.`);
+            load();
+          }}
+        />
+      )}
+      {creating && (
+        <FilaDrawer
+          creating
+          plantilla={plantilla}
+          onClose={() => setCreating(false)}
+          onSaved={(item, message) => {
+            setCreating(false);
+            setNotice(`${message} Equipo: ${item?.equipo ?? ""}.`);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
