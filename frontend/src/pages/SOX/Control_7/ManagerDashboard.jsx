@@ -65,7 +65,11 @@ export default function ManagerDashboard() {
 
   const expired = !!campaign?.expired;
   const demo = !!director?.demo; // vista de demostración: solo lectura
-  const semaphore = SEMAPHORE[campaign?.semaforo];
+  // "Tiempo agotado" solo cuando la fecha límite ya pasó; en rojo con días por delante se avisa que vence pronto.
+  const daysLeft = Math.max(Number(campaign?.dias_restantes) || 0, 0);
+  const semaphore = expired ? SEMAPHORE.rojo
+    : campaign?.semaforo === "rojo" ? { color: "bg-red-500", text: daysLeft === 0 ? "Hoy es el último día para validar" : "Por vencer: quedan pocos días" }
+    : SEMAPHORE[campaign?.semaforo];
   // El aprobador de directores solo trabaja el cuadro de directores (las internas a su cargo).
   const keys = director ? ["internas"] : KEYS;
   const titles = director ? DIRECTOR_TITLES : SCOPES;
@@ -128,7 +132,7 @@ export default function ManagerDashboard() {
     <span className={`h-4 w-4 shrink-0 rounded-full ${semaphore?.color || "bg-slate-300"}`}/>
     <div>
       <p className="font-bold">Estado de campaña: {semaphore?.text || "-"}</p>
-      <p className="text-sm text-slate-500">Fecha límite: {campaign.fecha_limite} ({Math.max(campaign.dias_restantes, 0)} días restantes)</p>
+      <p className="text-sm text-slate-500">Fecha límite: {campaign.fecha_limite} ({expired ? "plazo vencido" : daysLeft === 0 ? "vence hoy" : `${daysLeft} ${daysLeft === 1 ? "día restante" : "días restantes"}`})</p>
     </div>
   </div>;
 
@@ -163,11 +167,17 @@ export default function ManagerDashboard() {
         <h3 className="text-base font-bold text-amber-800">Instrucciones para la validación</h3>
         <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-amber-700">
           <li>Solo ves las VPN asignadas a tu usuario: las <b className="text-sky-700">externas</b> en el cuadro azul y las <b className="text-violet-700">internas</b> en el cuadro violeta.</li>
-          <li>En la columna <b>Decisión</b>, seleccione una opción: Mantener, Eliminar u Otro.</li>
-          <li>Con la opción <b>Otro</b>, el campo <b>Observación</b> se pone en blanco: escriba el motivo (es obligatorio).</li>
-          <li>Con <b>Otro</b> la VPN queda <b>pendiente</b> hasta que el administrador la revise.</li>
+          <li>En la columna <b>Decisión</b>, seleccione una opción: Mantener, Eliminar, Cesante, No pertenece a mi área u Otro.</li>
+          <li>Con la opción <b>Otro</b>, el campo <b>Observación</b> se pone en blanco: escriba el motivo (es obligatorio). Con <b>Otro</b> la VPN queda <b>pendiente</b> hasta que el administrador la revise.</li>
+          <li>Hay <b>dos formas de guardar</b>:
+            <ul className="mt-2 list-[circle] space-y-2 pl-5">
+              <li><b>Guardado individual</b> (botón <b>Guardar</b> de cada fila): guarda solo esa VPN. Una vez que presiona Guardar,
+                esa VPN <b>queda lista y no tiene que hacer nada más</b> con ella.</li>
+              <li><b>Guardado masivo</b> (botón <b>Guardar todas</b>, al final de la página): sirve para cuando <b>todas las VPN se van a
+                Mantener</b>. Elija Mantener en todas (si ya aparece, déjelo así) y presione Guardar todas una sola vez.</li>
+            </ul>
+          </li>
           <li>Una vez guardada la decisión <b>no se puede cambiar</b>.</li>
-          <li><b>Guardar todas</b> guarda solo el cuadro en el que trabajaste.</li>
         </ul>
       </div>
       </>}
