@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Eye, FileSpreadsheet, RefreshCw } from "lucide-react";
+import { Eye, FileSpreadsheet, Plus, RefreshCw } from "lucide-react";
 
 import CveDrawer from "../../components/ActivosExpuestos/CveDrawer";
 import ImportarCves from "../../components/ActivosExpuestos/ImportarCves";
-import { APLICABILIDADES, CORRELACIONES, CorrelacionBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "../../components/ActivosExpuestos/cveEstados";
+import NuevoCve from "../../components/ActivosExpuestos/NuevoCve";
+import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "../../components/ActivosExpuestos/cveEstados";
 import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
 import Pagination from "../../components/common/Pagination";
 import { getCves } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
 
-const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "correlacion", "producto", "vista"];
+const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "producto"];
 const PAGE_SIZE = 25;
 const COLUMNS = [
   "CVE", "Servicio afectado", "Trama de versión afectada", "Versiones afectadas", "Versión corregida",
@@ -31,10 +32,17 @@ export default function Cves() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [creating, setCreating] = useState(false);
+  // El detalle abierto va en la URL (?detalle=ID) para que «Regresar al CVE» desde el inventario vuelva aquí.
+  const selected = Number(searchParams.get("detalle")) || null;
+  const setSelected = (id) => setSearchParams((current) => {
+    const next = new URLSearchParams(current);
+    if (id) next.set("detalle", String(id)); else next.delete("detalle");
+    return next;
+  });
 
-  const queryKey = searchParams.toString();
+  const queryKey = new URLSearchParams(FILTER_KEYS.concat("page").flatMap((k) => (searchParams.get(k) ? [[k, searchParams.get(k)]] : []))).toString();
 
   const load = useCallback(() => {
     setLoading(true);
@@ -85,6 +93,10 @@ export default function Cves() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setCreating(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700">
+            <Plus size={17} /> Nuevo CVE
+          </button>
           <button type="button" onClick={() => setImporting(true)}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <FileSpreadsheet size={17} /> Importar Excel
@@ -102,7 +114,7 @@ export default function Cves() {
           const x = ESTADOS_CVE[e];
           const active = filters.estado === e;
           return (
-            <button key={e} type="button" title={x.why} onClick={() => updateParams({ estado: active ? "" : e, vista: "" })}
+            <button key={e} type="button" title={x.why} onClick={() => updateParams({ estado: active ? "" : e })}
               className={`rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:bg-slate-50 ${active ? "border-rose-400 ring-2 ring-rose-300" : "border-slate-200"}`}>
               <span className="flex items-center gap-2 text-sm font-semibold text-slate-600"><span className={`h-3 w-3 rounded-full ${x.dot}`} />{x.label}</span>
               <span className="mt-1 block text-2xl font-bold text-slate-900">{stats?.por_estado?.[e] ?? "—"}</span>
@@ -126,16 +138,6 @@ export default function Cves() {
         <div className="flex flex-wrap items-end gap-4">
           <Select label="Aplicabilidad" value={filters.aplicabilidad} onChange={(v) => updateParams({ aplicabilidad: v })} options={[]} allLabel="Todas"
             extra={Object.entries(APLICABILIDADES).map(([value, label]) => ({ value, label }))} />
-          <Select label="Correlación" value={filters.correlacion} onChange={(v) => updateParams({ correlacion: v })} options={[]} allLabel="Todas"
-            extra={Object.entries(CORRELACIONES).map(([value, x]) => ({ value, label: x.label }))} />
-          <div className="flex gap-2">
-            {[["pendientes", `Correlación por validar${stats ? ` (${stats.pendientes_validacion})` : ""}`]].map(([v, l]) => (
-              <button key={v} type="button" onClick={() => updateParams({ vista: filters.vista === v ? "" : v })}
-                className={`rounded-lg border px-3 py-2 text-sm ${filters.vista === v ? "border-rose-400 bg-rose-50 font-semibold text-rose-700" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
-                {l}
-              </button>
-            ))}
-          </div>
           {hasFilters && (
             <button type="button" onClick={() => { setSearch(""); setSearchParams(new URLSearchParams()); }}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Limpiar filtros</button>
@@ -146,9 +148,10 @@ export default function Cves() {
       <ErrorBox message={error} />
       <p className="text-sm text-slate-500">{data ? `${data.total} registro(s)` : ""}</p>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+      {/* Alto limitado a la pantalla: la barra horizontal queda siempre a la vista, no al final de la página. */}
+      <div className="max-h-[calc(100vh-9rem)] overflow-auto rounded-2xl border border-slate-200 bg-white">
         <table className="min-w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+          <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
             <tr>
               {COLUMNS.map((c) => <th key={c} className="whitespace-nowrap px-4 py-3 font-bold">{c}</th>)}
               <th className="px-4 py-3" />
@@ -165,8 +168,8 @@ export default function Cves() {
               <tr key={r.id} className="align-top hover:bg-rose-50/40">
                 <td className="px-4 py-3">
                   <p className="whitespace-nowrap font-bold text-slate-900">{r.cve_codigo ?? r.nombre_alerta}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{r.id_origen}{r.criticidad ? ` · ${r.criticidad}` : ""}{r.cvss != null ? ` · ${r.cvss}` : ""}</p>
-                  <div className="mt-1"><CorrelacionBadge value={r.correlacion_estado} /></div>
+                  <p className="mt-0.5 text-xs text-slate-500">{r.id_origen}</p>
+                  <div className="mt-1"><CriticidadBadge value={r.criticidad} cvss={r.cvss} /></div>
                 </td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.servicio_afectado} /></td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.trama_version_afectada} /></td>
@@ -201,6 +204,12 @@ export default function Cves() {
 
       {selected && <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged} />}
       {importing && <ImportarCves onClose={() => setImporting(false)} onImported={load} />}
+      {creating && (
+        <NuevoCve
+          onClose={() => setCreating(false)}
+          onCreated={(item) => { setCreating(false); load(); setSelected(item.id); }}
+        />
+      )}
     </div>
   );
 }

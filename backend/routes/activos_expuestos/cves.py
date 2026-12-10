@@ -13,7 +13,7 @@ from models import Usuario
 from services.activos_expuestos.archivo_reader import ArchivoError
 from services.activos_expuestos.cves import (
     ACTIVOS_TABLE, APLICABILIDADES, AUDIT_TABLE, CORRELACIONES, EDITABLES, ESTADOS, ESTADOS_CON_EVIDENCIA,
-    FUENTES_TABLE, TABLE, leer_excel_cves,
+    CVE_RE, FUENTES_TABLE, TABLE, leer_excel_cves,
 )
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
 from services.activos_expuestos.repository import rows
@@ -177,6 +177,80 @@ def listar(
     }
 
 
+_CRITICIDADES = ("Crítica", "Alta", "Media", "Baja")
+
+
+@router.post("", status_code=201)
+def crear(
+    data: Any = Body(...),
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Alta manual de un CVE nuevo. Obligatorios: código CVE (o nombre de la alerta) y
+    servicio afectado. Sin ID de origen se genera MAN-001, MAN-002... Queda en auditoría."""
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=422, detail="Se esperaba un objeto")
+    permitidos = set(EDITABLES) | {"id_origen", "cve_codigo", "nombre_alerta", "cvss", "estado"}
+    desconocidos = sorted(set(data) - permitidos)
+    if desconocidos:
+        raise HTTPException(status_code=422, detail=f"Campos no permitidos: {', '.join(desconocidos)}")
+    valores = {}
+    for k, v in data.items():
+        if v is not None and not isinstance(v, (str, int, float)):
+            raise HTTPException(status_code=422, detail=f"Valor inválido en {k}")
+        valores[k] = (str(v).strip() if v is not None else "") or None
+
+    codigo = (valores.pop("cve_codigo", None) or "").upper() or None
+    if codigo and not CVE_RE.match(codigo):
+        raise HTTPException(status_code=422, detail="El código debe tener el formato CVE-AAAA-NNNN (ej.: CVE-2024-4577)")
+    valores["cve_codigo"] = codigo
+    valores["nombre_alerta"] = valores.get("nombre_alerta") or codigo
+    if not valores["nombre_alerta"]:
+        raise HTTPException(status_code=422, detail="Escriba el código CVE o el nombre de la alerta")
+    if not valores.get("servicio_afectado"):
+        raise HTTPException(status_code=422, detail="Servicio afectado es obligatorio")
+    if valores.get("criticidad") and valores["criticidad"] not in _CRITICIDADES:
+        raise HTTPException(status_code=422, detail=f"Criticidad debe ser: {', '.join(_CRITICIDADES)}")
+    estado = valores.pop("estado", None) or "PENDIENTE"
+    if estado not in ESTADOS or estado in ESTADOS_CON_EVIDENCIA:
+        raise HTTPException(status_code=422, detail="Un CVE nuevo empieza como Pendiente o En validación")
+    valores["estado"] = estado
+    if valores.get("cvss"):
+        try:
+            cvss = float(valores["cvss"].replace(",", "."))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="CVSS debe ser un número entre 0 y 10")
+        if not 0 <= cvss <= 10:
+            raise HTTPException(status_code=422, detail="CVSS debe ser un número entre 0 y 10")
+        valores["cvss"] = round(cvss, 1)
+    if valores.get("exposicion"):
+        valores["exposicion"] = valores["exposicion"][:40]
+    if valores.get("id_origen"):
+        valores["id_origen"] = valores["id_origen"][:80]
+
+    try:
+        if not valores.get("id_origen"):
+            n = rows(db, f"""SELECT COALESCE(MAX(CAST(SUBSTRING(id_origen FROM 5) AS INTEGER)), 0) AS n
+                             FROM {TABLE} WHERE id_origen ~ '^MAN-[0-9]+$'""")[0]["n"]
+            valores["id_origen"] = f"MAN-{int(n) + 1:03d}"
+        elif rows(db, f"SELECT 1 AS x FROM {TABLE} WHERE LOWER(id_origen) = LOWER(:i)", {"i": valores["id_origen"]}):
+            raise HTTPException(status_code=409, detail=f"Ya existe un registro con ID {valores['id_origen']}")
+        campos = [k for k, v in valores.items() if v is not None]
+        nuevo_id = db.execute(text(
+            f"INSERT INTO {TABLE} ({', '.join(campos)}) VALUES ({', '.join(':' + k for k in campos)}) RETURNING id"
+        ), {k: valores[k] for k in campos}).scalar_one()
+        _audit(db, nuevo_id, current.username, "CREACION", None,
+               {k: valores[k] for k in campos}, "Alta manual desde la web")
+        db.commit()
+        item = _fila(db, nuevo_id)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _db_error(exc)
+    item["cvss"] = float(item["cvss"]) if item["cvss"] is not None else None
+    item["activos"] = int(item["activos"])
+    return {"item": item}
+
+
 @router.get("/{cve_id}")
 def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
     """Fila completa con activos relacionados, fuentes y auditoría."""
@@ -187,8 +261,14 @@ def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
         activos = rows(db, f"""
             SELECT a.id, a.equipo, a.ip, a.producto_detectado, a.version_detectada, a.aplicabilidad,
                    a.confianza, a.justificacion, a.fuente_deteccion, a.fecha_comprobacion,
-                   EXISTS (SELECT 1 FROM {INVENTARIO_TABLE} i WHERE LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))) AS en_inventario
+                   (SELECT TRIM(i.equipo) FROM {INVENTARIO_TABLE} i
+                    WHERE LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))
+                       OR (NULLIF(TRIM(a.ip), '') IS NOT NULL
+                           AND (TRIM(i.ip_principal) = TRIM(a.ip) OR TRIM(i.ip_publica) = TRIM(a.ip)))
+                    ORDER BY (LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))) DESC LIMIT 1) AS equipo_inventario
             FROM {ACTIVOS_TABLE} a WHERE a.cve_id = :id ORDER BY a.producto_detectado, LOWER(a.equipo)""", {"id": cve_id})
+        for a in activos:
+            a["en_inventario"] = a["equipo_inventario"] is not None
         fuentes = rows(db, f"SELECT id, url, proveedor, fecha_consulta FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
         auditoria = rows(db, f"""
             SELECT id, usuario, evento, anterior, nuevo, comentario, fecha FROM {AUDIT_TABLE}

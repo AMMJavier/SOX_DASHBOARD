@@ -53,6 +53,13 @@ const jsonBody = (method, body) => ({
 });
 
 /** POST /activos-expuestos/inventario — alta rápida de una fila (Equipo obligatorio). */
+/** GET /activos-expuestos/inventario/equipos — un equipo por fila con dominios, IPs y total de aplicaciones. */
+export const getInventarioEquipos = (filters = {}) => request(`/inventario/equipos${buildQuery(filters)}`);
+
+/** PATCH /activos-expuestos/inventario/equipos — edita equipo, dominio e IPs en todas las filas del equipo. */
+export const updateEquipo = (equipoActual, cambios) =>
+  request("/inventario/equipos", jsonBody("PATCH", { equipo_actual: equipoActual, cambios }));
+
 export const createFila = (values) => request("/inventario", jsonBody("POST", values));
 
 /** PATCH /activos-expuestos/inventario/{id} — edita los campos enviados (queda en el historial). */
@@ -84,6 +91,9 @@ export const getHistorialEquipo = (equipo, filters = {}) =>
 
 /** GET /activos-expuestos/cves — listado paginado con filtros y conteos por estado. */
 export const getCves = (filters = {}) => request(`/cves${buildQuery(filters)}`);
+
+/** POST /activos-expuestos/cves — alta manual de un CVE (código o alerta y servicio afectado obligatorios). */
+export const createCve = (values) => request("/cves", jsonBody("POST", values));
 
 /** GET /activos-expuestos/cves/{id} — detalle con activos, fuentes y auditoría. */
 export const getCve = (id) => request(`/cves/${id}`);

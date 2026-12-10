@@ -107,8 +107,6 @@ function ChartCard({ title, subtitle, table, height = 280, empty, hint, actions,
   );
 }
 
-const NIVELES_WAF = { Equipos: "Equipos", Dominios: "Dominios", Aplicaciones: "Aplicaciones" };
-
 // Gráfico de pastel (dona) al estilo del dashboard de Assets: valor central y leyenda con cantidades.
 function Donut({ data, total, centro, centroLabel, unidad, onClick }) {
   return (
@@ -168,7 +166,6 @@ function LegendText(value) {
 
 export default function DashboardGraficos({ data }) {
   const navigate = useNavigate();
-  const [nivelWaf, setNivelWaf] = useState("Equipos");
   const go = (path, params) => {
     const q = new URLSearchParams(params).toString();
     navigate(`/activos-expuestos/${path}${q ? `?${q}` : ""}`);
@@ -179,7 +176,8 @@ export default function DashboardGraficos({ data }) {
   }
 
   const cobertura = data.cobertura_waf || [];
-  const wafSel = cobertura.find((r) => r.nombre === nivelWaf);
+  // El WAF protege dominios: la cobertura se mide solo por dominio publicado.
+  const wafSel = cobertura.find((r) => r.nombre === "Dominios");
   const wafTotal = (wafSel?.con_waf || 0) + (wafSel?.sin_waf || 0);
   const wafData = [
     { nombre: "Con WAF", total: wafSel?.con_waf || 0, color: WAF.con, waf: "con" },
@@ -203,24 +201,14 @@ export default function DashboardGraficos({ data }) {
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
       <ChartCard
         title="Cobertura WAF"
-        subtitle={`${NIVELES_WAF[nivelWaf]} con y sin WAF`}
+        subtitle="Dominios publicados con y sin WAF"
         height={320}
         raw
         empty={!wafTotal && "Sin datos en el inventario."}
-        hint={nivelWaf === "Dominios" ? "" : "Clic en un segmento para abrir el inventario filtrado."}
-        actions={(
-          <div className="inline-flex rounded-lg border border-slate-200 p-0.5">
-            {Object.keys(NIVELES_WAF).map((n) => (
-              <button key={n} type="button" onClick={() => setNivelWaf(n)}
-                className={`rounded-md px-2 py-0.5 text-xs font-semibold ${nivelWaf === n ? "bg-rose-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-                {n}
-              </button>
-            ))}
-          </div>
-        )}
+        hint="Clic en un segmento para ver en el inventario los equipos con dominios con o sin WAF."
         table={{
-          columns: ["Nivel", "Con WAF", "Sin WAF", "% con WAF"],
-          rows: cobertura.map((r) => [r.nombre, r.con_waf, r.sin_waf, pct(r.con_waf, r.con_waf + r.sin_waf)]),
+          columns: ["Dominio", "WAF"],
+          rows: (data.dominios_waf || []).map((d) => [d.dominio, d.con_waf ? "Con WAF" : "Sin WAF"]),
         }}
       >
         <Donut
@@ -228,8 +216,8 @@ export default function DashboardGraficos({ data }) {
           total={wafTotal}
           centro={pct(wafSel?.con_waf || 0, wafTotal)}
           centroLabel="Con WAF"
-          unidad={NIVELES_WAF[nivelWaf].toLowerCase()}
-          onClick={nivelWaf === "Dominios" ? undefined : (d) => go("inventario", { waf: d.waf })}
+          unidad="dominios"
+          onClick={(d) => go("inventario", { dominio: "con", waf: d.waf })}
         />
       </ChartCard>
 

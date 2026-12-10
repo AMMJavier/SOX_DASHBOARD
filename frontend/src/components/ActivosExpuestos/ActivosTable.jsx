@@ -24,9 +24,10 @@ export const COLUMNS = {
 export default function ActivosTable({ items, columns, loading, onRowClick, rowKey = "id", emptyMessage = "No hay registros para mostrar." }) {
   const colSpan = columns.length;
   return (
-    <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+    // Alto limitado a la pantalla: la barra horizontal siempre queda a la vista.
+    <div className="max-h-[calc(100vh-9rem)] overflow-auto rounded-2xl border border-slate-200 bg-white">
       <table className="min-w-full text-sm">
-        <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+        <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
           <tr>
             {columns.map((key) => (
               <th key={key} className="whitespace-nowrap px-4 py-3 font-bold">{COLUMNS[key].label}</th>

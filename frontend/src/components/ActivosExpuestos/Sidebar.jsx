@@ -37,8 +37,8 @@ export default function Sidebar() {
         <p className="px-2 pt-6 text-xs font-bold text-rose-300">GESTIÓN</p>
         {/* Nombre provisional */}
         <MenuItem to="/activos-expuestos/inventario" icon={Server} label="Inventario" />
-        <MenuItem to="/activos-expuestos/upload" icon={Upload} label="Upload" />
         <MenuItem to="/activos-expuestos/cves" icon={Bug} label="CVEs" />
+        <MenuItem to="/activos-expuestos/upload" icon={Upload} label="Upload" />
 
         <p className="px-2 pt-6 text-xs font-bold text-rose-300">REPORTES</p>
         <MenuItem to="/activos-expuestos/historial" icon={History} label="Historial de cambios" />

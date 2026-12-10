@@ -10,7 +10,7 @@ from auth.dependencies import get_current_user
 from database.assets_database import get_assets_db
 from models import Usuario
 from services.activos_expuestos.repository import (
-    COLUMNS, FIELD_LIMITS, TABLE, build_filters, clean_value, log_events, resumen, rows,
+    COLUMNS, FIELD_LIMITS, TABLE, build_filters, clean_value, equipo_key, log_events, publicaciones, resumen, rows,
 )
 
 from .common import db_error
@@ -61,6 +61,106 @@ def listar(
         "resumen": tarjetas,
         "opciones": {"equipo": equipos, "tipo": tipos},
     }
+
+
+# Datos del equipo que se repiten en cada una de sus aplicaciones.
+EQUIPO_FIELDS = ("equipo", "dominio", "ip_waf", "ip_publica", "ip_principal")
+
+
+@router.get("/inventario/equipos")
+def listar_equipos(
+    q: Optional[str] = Query(default=None, max_length=200),
+    waf: Optional[str] = Query(default=None, pattern=CON_SIN),
+    dominio: Optional[str] = Query(default=None, pattern=CON_SIN),
+    tipo: Optional[str] = Query(default=None, max_length=100),
+    comentario: Optional[str] = Query(default=None, pattern=CON_SIN),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_assets_db),
+):
+    """Vista principal del inventario: un equipo por fila con sus dominios e IPs.
+
+    La búsqueda mira todas las columnas (también aplicación y versión): un equipo aparece si
+    alguna de sus filas coincide, y `coincidencias` dice cuántas."""
+    where, params = build_filters(q=q, waf=waf, dominio=dominio, tipo=tipo, comentario=comentario)
+    where_resumen, params_resumen = build_filters(q=q)
+    try:
+        total = rows(db, f"SELECT COUNT(DISTINCT LOWER(TRIM(equipo))) AS n FROM {TABLE} WHERE 1 = 1 {where}", params)[0]["n"]
+        items = rows(db, f"""
+            WITH f AS (
+                SELECT LOWER(TRIM(equipo)) AS clave, COUNT(*) AS coincidencias
+                FROM {TABLE} WHERE 1 = 1 {where} GROUP BY 1
+            )
+            SELECT MIN(TRIM(t.equipo)) AS equipo, f.clave, f.coincidencias,
+                   MIN(t.dominio) AS dominio, MIN(t.ip_waf) AS ip_waf,
+                   MIN(t.ip_publica) AS ip_publica, MIN(t.ip_principal) AS ip_principal,
+                   COUNT(*) AS registros,
+                   COUNT(NULLIF(TRIM(t.aplicacion), '')) AS aplicaciones,
+                   COUNT(DISTINCT COALESCE(t.dominio, '') || chr(31) || COALESCE(t.ip_waf, '') || chr(31)
+                         || COALESCE(t.ip_publica, '') || chr(31) || COALESCE(t.ip_principal, '')) AS variantes
+            FROM {TABLE} t JOIN f ON LOWER(TRIM(t.equipo)) = f.clave
+            GROUP BY f.clave, f.coincidencias
+            ORDER BY f.clave LIMIT :limit OFFSET :offset""",
+            {**params, "limit": page_size, "offset": (page - 1) * page_size})
+        tarjetas = resumen(db, where_resumen, params_resumen)
+    except SQLAlchemyError as exc:
+        raise db_error(exc)
+
+    for r in items:
+        for k in ("coincidencias", "registros", "aplicaciones", "variantes"):
+            r[k] = int(r[k] or 0)
+        r["publicaciones"] = publicaciones(r["dominio"], r["ip_waf"], r["ip_publica"])
+    return {"total": int(total or 0), "page": page, "page_size": page_size, "items": items, "resumen": tarjetas}
+
+
+@router.patch("/inventario/equipos")
+def editar_equipo(
+    data: Any = Body(...),
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Edita equipo, dominio, IP WAF, IP pública e IP principal en todas las filas del equipo.
+
+    Cuerpo: {"equipo_actual": "...", "cambios": {"dominio": "...", ...}}. Cada campo que
+    cambia queda una vez en el historial (no una vez por aplicación)."""
+    if not isinstance(data, dict) or not isinstance(data.get("cambios"), dict):
+        raise HTTPException(status_code=422, detail="Se esperaba {equipo_actual, cambios}")
+    clave = equipo_key(data.get("equipo_actual") if isinstance(data.get("equipo_actual"), str) else None)
+    if not clave:
+        raise HTTPException(status_code=422, detail="Falta el equipo a editar")
+    unknown = sorted(set(data["cambios"]) - set(EQUIPO_FIELDS))
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Campos no permitidos: {', '.join(unknown)}")
+    values = _payload(data["cambios"])
+    if "equipo" in values and not values["equipo"]:
+        raise HTTPException(status_code=422, detail="El campo Equipo no puede quedar vacío")
+    try:
+        before = rows(db, f"SELECT id, {', '.join(EQUIPO_FIELDS)} FROM {TABLE} WHERE LOWER(TRIM(equipo)) = :clave",
+                      {"clave": clave})
+        if not before:
+            raise HTTPException(status_code=404, detail="Equipo no encontrado")
+        nuevo = values.get("equipo")
+        if nuevo and equipo_key(nuevo) != clave and rows(
+                db, f"SELECT 1 AS x FROM {TABLE} WHERE LOWER(TRIM(equipo)) = :k LIMIT 1", {"k": equipo_key(nuevo)}):
+            raise HTTPException(status_code=409, detail=f"Ya existe un equipo llamado {nuevo}. Elija otro nombre.")
+        changes = {f: v for f, v in values.items() if any(r[f] != v for r in before)}
+        if not changes:
+            return {"actualizado": False, "registros": 0, "campos": []}
+        assignments = ", ".join(f"{f} = :{f}" for f in changes)
+        db.execute(text(f"UPDATE {TABLE} SET {assignments} WHERE LOWER(TRIM(equipo)) = :clave"),
+                   {**changes, "clave": clave})
+        equipo = changes.get("equipo") or before[0]["equipo"]
+        log_events(db, [{
+            "usuario": current.username, "operacion": "EDICION",
+            "origen": f"WEB · equipo completo ({len(before)} registros)", "fila_id": None,
+            "equipo": equipo, "campo": f,
+            "valor_anterior": " / ".join(sorted({r[f] or "" for r in before})) or None, "valor_nuevo": v,
+        } for f, v in changes.items()])
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise db_error(exc)
+    return {"actualizado": True, "registros": len(before), "campos": list(changes), "equipo": equipo}
 
 
 def _payload(data: Any) -> Dict[str, Optional[str]]:

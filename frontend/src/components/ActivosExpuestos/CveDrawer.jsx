@@ -2,9 +2,23 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, X } from "lucide-react";
 
-import { cambiarEstadoCve, getCve, revisarCorrelacionCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { cambiarEstadoCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
-import { APLICABILIDADES, CORRELACIONES, CorrelacionBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
+import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
+
+// Producto buscado en el inventario: el nombre conocido que aparezca ("PHP 5.4.16 CLI" → "php",
+// "Otras compilaciones de Python 3" → "python"); si no hay, la primera palabra sin versión.
+const PRODUCTOS = ["php", "python", "brotli", "openssl", "openssh", "nginx", "httpd", "apache", "tomcat", "java", "node", "weblogic", "windows"];
+const productoBase = (v) => {
+  const t = String(v || "").toLowerCase();
+  return PRODUCTOS.find((p) => new RegExp(`\\b${p}\\b`).test(t)) ?? t.replace(/[\s/(]*\d.*$/, "").trim().split(/\s+/)[0] ?? "";
+};
+const inventarioUrl = (a, cveId) => {
+  const params = new URLSearchParams({ equipo: a.equipo_inventario || a.equipo, desde_cve: String(cveId) });
+  const q = productoBase(a.producto_detectado);
+  if (q) params.set("q", q);
+  return `/activos-expuestos/inventario?${params}`;
+};
 
 const show = (v) => (v === null || v === undefined || String(v).trim() === "" ? "—" : String(v));
 const isUrl = (v) => /^https?:\/\//i.test(String(v || ""));
@@ -30,7 +44,7 @@ const SHORT_FIELDS = new Set(["criticidad", "exposicion", "responsable_tecnico",
 const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
 
 const EVENTOS = {
-  IMPORTACION: "Importación", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
+  IMPORTACION: "Importación", CREACION: "Alta manual", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
   CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
 };
 const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
@@ -79,13 +93,11 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({});
   const [verif, setVerif] = useState({ estado: "", evidencia: "", comentario: "" });
-  const [corr, setCorr] = useState({ correlacion_estado: "", aplicabilidad: "", motivo: "" });
 
   const load = useCallback(() => {
     getCve(cveId)
       .then((r) => {
         setData(r);
-        setCorr({ correlacion_estado: r.item.correlacion_estado, aplicabilidad: r.item.aplicabilidad, motivo: "" });
         setError("");
       })
       .catch((err) => setError(err.message));
@@ -143,13 +155,6 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
     if (ok) setVerif({ estado: "", evidencia: "", comentario: "" });
   };
 
-  const saveCorr = async (e) => {
-    e.preventDefault();
-    const ok = await run("correlacion", () => revisarCorrelacionCve(item.id, { ...corr, version: item.actualizado_en }),
-      () => "Revisión de correlación registrada.");
-    if (ok) setCorr((c) => ({ ...c, motivo: "" }));
-  };
-
   const inputCls = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-rose-500";
 
   return (
@@ -163,8 +168,7 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
             {item && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <EstadoCveBadge fila={item} />
-                <CorrelacionBadge value={item.correlacion_estado} />
-                {item.criticidad && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{item.criticidad}{item.cvss != null ? ` · CVSS ${item.cvss}` : ""}</span>}
+                <CriticidadBadge value={item.criticidad} cvss={item.cvss} />
                 {item.accion_preventiva && (
                   <span title="Indicador informativo: la acción está escrita, no implica que se haya verificado."
                     className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
@@ -196,12 +200,11 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
               </p>
             )}
 
-            {(item.correlacion_estado === "INCONSISTENTE" || data.mismo_cve.length > 0 || !item.cve_codigo) && (
+            {(data.mismo_cve.length > 0 || !item.cve_codigo) && (
               <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 <AlertTriangle size={18} className="mt-0.5 shrink-0" />
                 <div className="space-y-1">
                   {!item.cve_codigo && <p>Alerta sin CVE concreto: se necesita boletín o CVE del proveedor antes de correlacionar versiones.</p>}
-                  {item.correlacion_estado === "INCONSISTENTE" && <p>Producto o servicio inconsistente con el CVE: revisar antes de confirmar aplicabilidad.</p>}
                   {data.mismo_cve.length > 0 && (
                     <p>Este CVE también figura en: {data.mismo_cve.map((m) => `${m.id_origen} (${m.producto_validado ?? m.servicio_afectado})`).join(", ")}.</p>
                   )}
@@ -255,7 +258,7 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
               )}
             </Section>
 
-            <Section title="Datos de origen y correlación">
+            <Section title="Datos de origen">
               <div className="grid gap-2 sm:grid-cols-2">
                 <Dato label="CVE / alerta (original)" value={item.nombre_alerta} />
                 <Dato label="Producto o componente (original)" value={item.producto_componente} />
@@ -318,34 +321,6 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
               </form>
             </Section>
 
-            <Section title="Revisión de correlación">
-              <form onSubmit={saveCorr} className="grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-xs font-medium text-slate-500">Correlación</span>
-                  <select value={corr.correlacion_estado} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, correlacion_estado: e.target.value }))} className={inputCls}>
-                    {Object.entries(CORRELACIONES).map(([v, x]) => <option key={v} value={v}>{x.label}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-medium text-slate-500">Aplicabilidad</span>
-                  <select value={corr.aplicabilidad} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, aplicabilidad: e.target.value }))} className={inputCls}>
-                    {Object.entries(APLICABILIDADES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs font-medium text-slate-500">Motivo / justificación *</span>
-                  <textarea rows={2} value={corr.motivo} disabled={!!busy} onChange={(e) => setCorr((c) => ({ ...c, motivo: e.target.value }))}
-                    placeholder="Ej.: versión instalada fuera del rango según advisory del fabricante…" className={inputCls} />
-                </label>
-                <div className="sm:col-span-2 flex justify-end">
-                  <button type="submit" disabled={!!busy}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                    {busy === "correlacion" ? "Registrando…" : "Registrar revisión"}
-                  </button>
-                </div>
-              </form>
-            </Section>
-
             <Section title={`Activos correlacionados (${data.activos.length})`}>
               {data.activos.length === 0 ? (
                 <p className="text-sm text-slate-500">Sin activos relacionados en el seguimiento.</p>
@@ -364,8 +339,9 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
                           <td className="px-2 py-1.5 text-slate-600">{show(a.version_detectada)}</td>
                           <td className="px-2 py-1.5">
                             {a.en_inventario ? (
-                              <Link to={`/activos-expuestos/inventario?equipo=${encodeURIComponent(a.equipo)}`} className="font-semibold text-rose-600 hover:underline">Ver</Link>
-                            ) : <span className="text-slate-400">No figura</span>}
+                              <Link to={inventarioUrl(a, item.id)} title="Abre el inventario del equipo filtrado por el producto; «Regresar al CVE» vuelve a este detalle."
+                                className="font-semibold text-rose-600 hover:underline">Ver en inventario</Link>
+                            ) : <span className="text-slate-400" title="Ni el nombre ni la IP del equipo están en el inventario cargado.">No figura</span>}
                           </td>
                         </tr>
                       ))}

@@ -8,7 +8,8 @@ from database.assets_database import get_assets_db
 from services.activos_expuestos.cves import ACTIVOS_TABLE as CVE_ACTIVOS_TABLE
 from services.activos_expuestos.cves import TABLE as CVE_TABLE
 from services.activos_expuestos.repository import (
-    DOMINIO_SQL, HISTORY_TABLE, TABLE, WAF_SQL, build_filters, distinct_domains, resumen as resumen_inventario, rows,
+    DOMINIO_SQL, HISTORY_TABLE, TABLE, WAF_SQL, build_filters, distinct_domains, dominios_waf,
+    resumen as resumen_inventario, rows,
 )
 
 from .common import db_error
@@ -70,6 +71,7 @@ def graficos(db: Session = Depends(get_assets_db)):
     si todavía no se creó el esquema, la sección cves va en null."""
     try:
         inv = resumen_inventario(db)
+        por_dominio = dominios_waf(rows(db, f"SELECT DISTINCT dominio, ip_waf, ip_publica FROM {TABLE} WHERE {DOMINIO_SQL}"))
         por_equipo = rows(db, f"""
             SELECT MIN(TRIM(equipo)) AS equipo, COUNT(*) AS aplicaciones,
                    BOOL_OR({WAF_SQL}) AS con_waf, BOOL_OR({DOMINIO_SQL}) AS con_dominio
@@ -116,6 +118,8 @@ def graficos(db: Session = Depends(get_assets_db)):
         meses.setdefault(r["mes"], {"mes": r["mes"]})[r["operacion"]] = int(r["total"])
 
     return {
+        # Sin WAF primero: son los que hay que pedir a los dueños que protejan.
+        "dominios_waf": [{"dominio": d, "con_waf": w} for d, w in sorted(por_dominio.items(), key=lambda x: (x[1], x[0]))],
         "cobertura_waf": [
             {"nombre": "Equipos", "con_waf": inv["equipos"]["con_waf"], "sin_waf": inv["equipos"]["sin_waf"]},
             {"nombre": "Dominios", "con_waf": inv["dominios"]["con_waf"], "sin_waf": inv["dominios"]["sin_waf"]},

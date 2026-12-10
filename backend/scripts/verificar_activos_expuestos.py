@@ -58,6 +58,8 @@ esperadas = {
     ("GET", "/activos-expuestos/dashboard/servidores"),
     ("GET", "/activos-expuestos/dashboard/graficos"),
     ("GET", "/activos-expuestos/inventario"),
+    ("GET", "/activos-expuestos/inventario/equipos"),
+    ("PATCH", "/activos-expuestos/inventario/equipos"),
     ("POST", "/activos-expuestos/inventario"),
     ("PATCH", "/activos-expuestos/inventario/{fila_id}"),
     ("DELETE", "/activos-expuestos/inventario/{fila_id}"),
@@ -65,6 +67,7 @@ esperadas = {
     ("GET", "/activos-expuestos/historial"),
     ("GET", "/activos-expuestos/historial/detalle"),
     ("GET", "/activos-expuestos/cves"),
+    ("POST", "/activos-expuestos/cves"),
     ("GET", "/activos-expuestos/cves/{cve_id}"),
     ("PATCH", "/activos-expuestos/cves/{cve_id}"),
     ("POST", "/activos-expuestos/cves/{cve_id}/estado"),
@@ -113,6 +116,24 @@ if db is not None:
         ok(f"GET /inventario?q=a&waf=sin&dominio=con&comentario=sin -> {r['total']} registros")
     except Exception as exc:  # noqa: BLE001
         falla(f"GET /inventario: {exc!r}")
+    try:
+        from sqlalchemy import text
+
+        from services.activos_expuestos.repository import WAF_SQL
+
+        vals = [r[0] for r in db.execute(text(
+            f"SELECT {WAF_SQL} FROM (VALUES (1, 'N/A | N/A'), (2, '1.1.1.1 | N/A'), (3, NULL), (4, 'N/A'), (5, '10.0.0.1')) v(n, ip_waf) ORDER BY n"))]
+        (ok if vals == [False, True, False, False, True] else falla)(f"regla de WAF por publicación -> {vals}")
+        sin_eq = dict(q=None, waf=None, dominio=None, tipo=None, comentario=None)
+        r = inventario.listar_equipos(**sin_eq, page=1, page_size=50, db=db)
+        ok(f"GET /inventario/equipos -> {r['total']} equipos; dominios {r['resumen']['dominios']}")
+        varios = [e["equipo"] for e in r["items"] if e["variantes"] > 1]
+        (ok if not varios else falla)("cada equipo tiene un solo dominio/IPs en todas sus filas"
+                                      if not varios else f"equipos con datos de red distintos entre filas: {varios}")
+        r = inventario.listar_equipos(**{**sin_eq, "q": "php", "waf": "sin"}, page=1, page_size=50, db=db)
+        ok(f"GET /inventario/equipos?q=php&waf=sin -> {r['total']} equipos")
+    except Exception as exc:  # noqa: BLE001
+        falla(f"GET /inventario/equipos: {exc!r}")
     try:
         filtros = dict(q=None, operacion=None, usuario=None, fecha_inicio=None, fecha_fin=None)
         r = historial.resumen_por_equipo(**filtros, page=1, page_size=5, db=db)
@@ -178,6 +199,13 @@ try:
     (ok if r["actualizado"] and r["item"]["version"] == "2.0" else falla)(f"PATCH /inventario -> campos {r.get('campos')}")
     r = inventario.actualizar(fila_id=creado["id"], data={"version": "2.0"}, db=tdb, current=user)
     (ok if not r["actualizado"] else falla)("PATCH sin cambios no escribe historial")
+    r = inventario.editar_equipo(data={"equipo_actual": prueba, "cambios": {
+        "dominio": "zz1.example.com | zz2.example.com", "ip_waf": "1.1.1.1 | N/A"}}, db=tdb, current=user)
+    (ok if r["actualizado"] and r["registros"] == 1 else falla)(f"PATCH /inventario/equipos -> campos {r.get('campos')}")
+    r = inventario.listar_equipos(q=prueba, waf=None, dominio=None, tipo=None, comentario=None, page=1, page_size=5, db=tdb)
+    pubs = r["items"][0]["publicaciones"] if r["items"] else []
+    bien = [p["con_waf"] for p in pubs] == [True, False]
+    (ok if bien else falla)(f"equipo de prueba: 2 dominios, solo el primero con WAF -> {[p['con_waf'] for p in pubs]}")
 
     csv = f"Equipo;Aplicación;Versión\n{prueba.upper()} ;apache;2.4\nzz-verificacion-nuevo;openssl;3.0\nzz-verificacion-nuevo;curl;8.0\n"
     r = asyncio.run(cargas.cargar_archivo(file=_Archivo("prueba.csv", csv.encode()), simular=True, db=tdb, current=user))
@@ -192,7 +220,7 @@ try:
     ok("DELETE /inventario -> fila eliminada")
     d = historial.detalle_equipo(equipo=prueba, q=None, operacion=None, usuario=None, fecha_inicio=None, fecha_fin=None, db=tdb)
     ops = sorted(e["operacion"] for e in d["items"])
-    esperado = ["CREACION", "EDICION", "EDICION", "ELIMINACION"]
+    esperado = ["CREACION", "EDICION", "EDICION", "EDICION", "EDICION", "ELIMINACION"]
     (ok if ops == esperado else falla)(f"historial del equipo de prueba -> {ops}")
     d = historial.detalle_equipo(equipo="zz-verificacion-nuevo", q=None, operacion="CARGA", usuario=None, fecha_inicio=None, fecha_fin=None, db=tdb)
     (ok if len(d["items"]) == 1 else falla)(f"historial de la carga -> {len(d['items'])} evento(s) CARGA (esperado 1)")
@@ -278,6 +306,10 @@ try:
     (ok if r["item"]["correlacion_estado"] == "CONFIRMADA" else falla)("revisar correlación")
     d = cves_routes.detalle(cve_id=fila["id"], db=tdb)
     (ok if len(d["auditoria"]) >= 5 else falla)(f"auditoría del CVE de prueba -> {len(d['auditoria'])} eventos")
+    (ok if all("equipo_inventario" in a for a in d["activos"]) else falla)("detalle: activos con equipo del inventario (por nombre o IP)")
+    r = cves_routes.crear(data={"cve_codigo": "CVE-2099-99002", "servicio_afectado": "Servicio de prueba 3",
+                                "criticidad": "Crítica", "cvss": "9.1", "id_origen": "ZZ-VERIF-3"}, db=tdb, current=user)
+    (ok if r["item"]["estado"] == "PENDIENTE" and r["item"]["id_origen"] == "ZZ-VERIF-3" else falla)("POST /cves -> alta manual")
     tdb.close()
 except Exception as exc:  # noqa: BLE001
     falla(f"escrituras de prueba: {exc!r}")

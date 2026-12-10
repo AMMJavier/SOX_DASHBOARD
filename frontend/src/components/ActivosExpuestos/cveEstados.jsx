@@ -45,6 +45,26 @@ export function EstadoCveBadge({ fila }) {
   );
 }
 
+// Severidad del CVE: Crítica en rojo, Alta naranja, Media amarillo, Baja verde.
+const CRITICIDADES = {
+  critica: "bg-red-600 text-white",
+  alta: "bg-orange-500 text-white",
+  media: "bg-yellow-300 text-yellow-950",
+  baja: "bg-green-600 text-white",
+};
+const sinTildes = (v) => String(v || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+
+export function CriticidadBadge({ value, cvss }) {
+  if (!value && cvss == null) return null;
+  const cls = CRITICIDADES[sinTildes(value)] ?? "bg-slate-200 text-slate-700";
+  return (
+    <span title={cvss != null ? `CVSS ${cvss}` : undefined}
+      className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${cls}`}>
+      {value || "Sin severidad"}{cvss != null ? ` · ${cvss}` : ""}
+    </span>
+  );
+}
+
 export function CorrelacionBadge({ value }) {
   const x = CORRELACIONES[value] ?? CORRELACIONES.PENDIENTE;
   return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${x.className}`}>{x.label}</span>;

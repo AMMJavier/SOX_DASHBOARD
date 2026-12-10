@@ -28,10 +28,13 @@ FIELD_LIMITS = {
     "comentario": 1000,
 }
 
-# Una fila tiene WAF cuando ip_waf trae un valor real (no vacío ni N/A).
+# Una fila tiene WAF cuando ip_waf trae al menos un valor real. Un equipo con varias
+# publicaciones guarda "IP | N/A | ..." (una por dominio): se quitan las partes N/A y se
+# mira si queda algo, así "N/A | N/A" cuenta como sin WAF.
+_NO_WAF = ("", "N/A", "NA", "-", "--", "---", "NO", "SIN WAF")
 WAF_SQL = (
-    "(ip_waf IS NOT NULL AND TRIM(ip_waf) <> '' "
-    "AND UPPER(TRIM(ip_waf)) NOT IN ('N/A', 'NA', '-', '--', '---', 'NO', 'SIN WAF'))"
+    "(TRIM(regexp_replace(UPPER(COALESCE(ip_waf, '')), "
+    r"'\s*(N/A|NA|-+|NO|SIN WAF)?\s*(\||$)', '', 'g')) <> '')"
 )
 # Una fila tiene dominio cuando no está vacío ni es un marcador como "(sin dominio)".
 DOMINIO_SQL = (
@@ -76,6 +79,46 @@ def equipo_key(value: Optional[str]) -> str:
 def split_domains(value: Optional[str]) -> List[str]:
     tokens = re.split(r"[\s,;]+", value or "")
     return [t.lower().rstrip(".") for t in tokens if "." in t]
+
+
+def es_waf(value: Optional[str]) -> bool:
+    return (value or "").strip().upper() not in _NO_WAF
+
+
+def _parte(partes: List[str], i: int) -> str:
+    """Valor de la posición i; si la columna trae un solo valor, vale para todas."""
+    if i < len(partes):
+        return partes[i].strip()
+    return partes[0].strip() if len(partes) == 1 else ""
+
+
+def publicaciones(dominio: Optional[str], ip_waf: Optional[str], ip_publica: Optional[str]) -> List[dict]:
+    """Separa las publicaciones de un equipo. Cada "|" es una publicación (dominio y sus
+    alias con ";") con su IP WAF y su IP pública en la misma posición."""
+    doms = (dominio or "").split("|")
+    wafs = (ip_waf or "").split("|")
+    pubs = (ip_publica or "").split("|")
+    result = []
+    for i, d in enumerate(doms):
+        waf = _parte(wafs, i)
+        result.append({
+            "dominios": split_domains(d),
+            "texto": d.strip() or None,
+            "ip_waf": waf or None,
+            "ip_publica": _parte(pubs, i) or None,
+            "con_waf": es_waf(waf),
+        })
+    return result
+
+
+def dominios_waf(filas: Iterable[dict]) -> dict:
+    """{dominio: tiene WAF}. Un dominio tiene WAF si alguna publicación suya lo tiene."""
+    result = {}
+    for f in filas:
+        for p in publicaciones(f.get("dominio"), f.get("ip_waf"), f.get("ip_publica")):
+            for d in p["dominios"]:
+                result[d] = result.get(d, False) or p["con_waf"]
+    return result
 
 
 def distinct_domains(db: Session, where: str = "", params: Optional[dict] = None) -> set:
@@ -136,13 +179,10 @@ def resumen(db: Session, where: str = "", params: Optional[dict] = None) -> dict
                COUNT(*) FILTER (WHERE NOT {COMENTARIO_SQL}) AS sin_comentario
         FROM {TABLE} WHERE 1 = 1 {where}""", params)[0]
 
-    # Dominio con WAF si alguna fila que lo menciona tiene WAF.
-    dominios = {}
-    for r in rows(db, f"""
-            SELECT dominio, BOOL_OR({WAF_SQL}) AS w FROM {TABLE}
-            WHERE {DOMINIO_SQL} {where} GROUP BY dominio""", params):
-        for d in split_domains(r["dominio"]):
-            dominios[d] = dominios.get(d, False) or bool(r["w"])
+    # WAF por dominio: cada dominio con la IP WAF de su misma posición.
+    dominios = dominios_waf(rows(db, f"""
+        SELECT DISTINCT dominio, ip_waf, ip_publica FROM {TABLE}
+        WHERE {DOMINIO_SQL} {where}""", params))
     con_waf_dom = sum(1 for w in dominios.values() if w)
 
     tipos = rows(db, f"""
