@@ -40,7 +40,7 @@ export function getAssetLogs(params = {}) {
   return request("/logs", params);
 }
 
-// Opciones de filtros obtenidas de Oracle.
+// Opciones de filtros obtenidas de PostgreSQL.
 // Opciones de filtros en cascada: con plataforma / tipo / ciudad / localidad devuelve solo los valores asociados.
 export function getInventoryOptions({ plataforma = "", tipo = "", ciudad = "", localidad = "" } = {}) {
   return request("/inventory/options", { plataforma, tipo, ciudad, localidad });

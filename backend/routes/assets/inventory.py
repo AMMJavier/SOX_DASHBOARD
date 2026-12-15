@@ -14,6 +14,8 @@ from .upload import validate_row, ALLOWED_COLUMNS, INVALID_SERIALS, EOS_SIN_DEFI
 router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
 TABLE = "inventario_dispositivos"
+# Campos que la edición web puede dejar vacíos (vacío o "-" se guarda como NULL).
+CAMPOS_VACIABLES = {"comentario"}
 SELECT_COLUMNS = """
     id, especialidad, plataforma, tipo, dispositivo, estado, soporte_fabricante, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
@@ -282,6 +284,9 @@ def update_inventory_device(
             # En la edición web, EOS 2099-12-31 sí se aplica: es como se vuelve a
             # "EOS sin definir" (p. ej. para deshacer una fecha puesta por error).
             if value is None:
+                # Excepción: el comentario sí se puede dejar vacío desde la edición web.
+                if col in CAMPOS_VACIABLES and before[col] is not None:
+                    altered[col] = None
                 continue
             previous = before[col]
             if col == "eos" and isinstance(previous, datetime):

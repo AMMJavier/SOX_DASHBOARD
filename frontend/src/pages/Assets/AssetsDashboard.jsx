@@ -152,7 +152,7 @@ export default function AssetsDashboard() {
     total > 0 ? Math.round((vigentes / total) * 100) : 0;
 
   // Distribución real de dispositivos por estado.
-  // Los valores provienen directamente de Oracle.
+  // Los valores provienen directamente de PostgreSQL.
   const estados = data?.estados ?? [];
 
   const pieData = estados

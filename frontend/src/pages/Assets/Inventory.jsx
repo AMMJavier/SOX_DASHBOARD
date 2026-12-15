@@ -280,7 +280,12 @@ export default function Inventory() {
         if (previous && previous !== EOS_SIN_DEFINIR) changes.eos = EOS_SIN_DEFINIR;
         continue;
       }
-      // Los campos vacíos o "-" no reemplazan valores existentes.
+      // El comentario sí se puede borrar: vacío o "-" lo deja sin comentario.
+      if (key === "comentario" && isBlankMarker(next)) {
+        if (!isBlankMarker(previous)) changes.comentario = "";
+        continue;
+      }
+      // Los demás campos vacíos o "-" no reemplazan valores existentes.
       if (isBlankMarker(next)) continue;
       if (next !== previous) changes[key] = next;
     }
@@ -298,7 +303,7 @@ export default function Inventory() {
       setSelected(updated);
       setRecords((current) => current.map((item) => item.id === updated.id ? updated : item));
       setEditing(false);
-      setEditSuccess(result.actualizado ? "Cambios guardados en Oracle correctamente." : "No hubo diferencias para guardar.");
+      setEditSuccess(result.actualizado ? "Cambios guardados correctamente." : "No hubo diferencias para guardar.");
       setRefresh((value) => value + 1);
     } catch (err) {
       setEditError(err.message || "No se pudo actualizar el activo.");
@@ -353,7 +358,7 @@ export default function Inventory() {
             Inventario tecnológico
           </h1>
           <p className="mt-2 text-sm text-slate-500">
-            Consulta de dispositivos registrados en Oracle.
+            Consulta de dispositivos registrados en PostgreSQL.
           </p>
         </div>
 
