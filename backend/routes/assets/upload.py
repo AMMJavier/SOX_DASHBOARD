@@ -139,8 +139,10 @@ def find_existing_device(db: Session, row: Dict[str, Any]):
     """
     Busca el equipo ya guardado que corresponde a la fila, en este orden:
       1. Fabricante + Serial.
-      2. MAC, si el archivo no trae serial o el equipo guardado no lo tiene.
-      3. Nombre del dispositivo, si además la MAC no contradice.
+      2. Serial + red: mismo serial y misma IP o MAC, sin IP, máscara ni MAC distintas
+         (así un cambio de fabricante, plataforma, tipo u hostname actualiza el equipo).
+      3. MAC, si el archivo no trae serial o el equipo guardado no lo tiene.
+      4. Nombre del dispositivo, si además la MAC no contradice.
     Así un CSV con pocos campos y otro posterior con más campos actualizan
     el mismo registro. Si hay duplicados previos se toma el ID más pequeño.
     """
@@ -167,6 +169,23 @@ def find_existing_device(db: Session, row: Dict[str, Any]):
         found = first(
             "UPPER(TRIM(fabricante)) = :fabricante AND UPPER(TRIM(serial)) = :serial",
             {"fabricante": fabricante, "serial": serial},
+        )
+        if found is not None:
+            return found
+
+    ip = str(row.get("ip") or "").strip().upper()
+    mask = str(row.get("mask") or "").strip()
+    serial_compacto = re.sub(r"\s+", "", serial)
+    if serial_compacto not in invalidos and (ip or mac):
+        # Mismo serial (aunque cambie el fabricante, la plataforma, el tipo o el hostname)
+        # y la misma red: IP o MAC iguales, y ni IP, ni máscara, ni MAC distintas.
+        found = first(
+            f"""REGEXP_REPLACE(UPPER(COALESCE(serial, '')), '[[:space:]]', '', 'g') = :serial_compacto
+                AND (:ip = '' OR COALESCE(TRIM(ip), '') = '' OR UPPER(TRIM(ip)) = :ip)
+                AND (:mask = '' OR COALESCE(TRIM(mask), '') = '' OR TRIM(mask) = :mask)
+                AND (:mac = '' OR LENGTH({SQL_MAC_NORMALIZADA}) <> 12 OR {SQL_MAC_NORMALIZADA} = :mac)
+                AND ((:ip <> '' AND UPPER(TRIM(ip)) = :ip) OR (:mac <> '' AND {SQL_MAC_NORMALIZADA} = :mac))""",
+            {"serial_compacto": serial_compacto, "ip": ip, "mask": mask, "mac": mac},
         )
         if found is not None:
             return found

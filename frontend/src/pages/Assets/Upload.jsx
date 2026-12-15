@@ -54,7 +54,7 @@ const LABELS = {
   especialidad: "Especialidad",
   plataforma: "Plataforma",
   tipo: "Tipo",
-  dispositivo: "Dispositivo",
+  dispositivo: "Hostname",
   estado: "Estado",
   criticidad: "Criticidad",
   infraestructura: "Infraestructura",
@@ -533,7 +533,7 @@ export default function AssetsUpload() {
                       <tr>
                         {[
                           "Fila",
-                          "Dispositivo",
+                          "Hostname",
                           "Plataforma",
                           "Tipo",
                           "Fabricante",

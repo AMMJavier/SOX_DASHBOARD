@@ -247,12 +247,12 @@ def update_inventory_device(
 ):
     """Actualiza exclusivamente los campos enviados de un activo existente.
 
-    El enrutador /assets ya exige autenticación. Solo assets_admin puede
-    realizar cambios. El historial lo registra el trigger PostgreSQL
+    El enrutador /assets ya exige autenticación. Solo assets_admin y el
+    administrador general pueden realizar cambios. El historial lo registra el trigger PostgreSQL
     trg_inventario_dispositivos_audit; no se insertan logs desde aquí.
     """
-    if current.rol != "assets_admin":
-        raise HTTPException(status_code=403, detail="Solo Assets Admin puede editar activos.")
+    if current.rol not in ("assets_admin", "administrador"):
+        raise HTTPException(status_code=403, detail="Solo Assets Admin o Administrador pueden editar activos.")
     if not isinstance(changes, dict) or not changes:
         raise HTTPException(status_code=422, detail="Debes enviar al menos un campo para modificar.")
 

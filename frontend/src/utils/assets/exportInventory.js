@@ -4,13 +4,15 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { nowEcuador } from "../dateTime";
 
-// Todas las columnas del inventario, en el orden de la ficha del activo (incluye Gateway).
+// Todas las columnas del inventario, en el orden de la tabla de Inventario (incluye Gateway).
 export const INVENTORY_COLUMNS = [
   ["id", "ID", 8],
   ["especialidad", "Especialidad", 16],
   ["plataforma", "Plataforma", 16],
   ["tipo", "Tipo", 16],
-  ["dispositivo", "Dispositivo", 30],
+  ["fabricante", "Fabricante", 16],
+  ["modelo", "Modelo", 20],
+  ["dispositivo", "Hostname", 30],
   ["estado", "Estado", 12],
   ["soporte_fabricante", "Soporte Fabricante", 18],
   ["criticidad", "Criticidad", 12],
@@ -27,13 +29,13 @@ export const INVENTORY_COLUMNS = [
   ["so", "Sistema operativo", 18],
   ["version", "Versión", 14],
   ["firmware", "Firmware", 14],
-  ["fabricante", "Fabricante", 16],
-  ["modelo", "Modelo", 20],
   ["serial", "Serial", 20],
   ["licencia", "Licencia", 16],
   ["eos", "EOS", 12],
   ["comentario", "Comentario", 40],
 ];
+
+const PDF_WIDTHS = { id: 9, dispositivo: 26, mac: 19, serial: 19, comentario: 34 };
 
 function printable(value) {
   const text = value === null || value === undefined ? "" : String(value).trim();
@@ -110,10 +112,9 @@ export function exportInventoryPdf(items, filename, filtersText = "") {
     styles: { fontSize: 5.6, overflow: "linebreak", cellPadding: 1.1, valign: "top" },
     headStyles: { fillColor: [88, 28, 135], fontSize: 5.8 },
     margin: { top: 12, left: 8, right: 8, bottom: 12 },
-    columnStyles: {
-      0: { cellWidth: 9 }, 4: { cellWidth: 26 }, 12: { cellWidth: 19 },
-      23: { cellWidth: 19 }, 26: { cellWidth: 34 },
-    },
+    // Anchos fijos por clave (no por posición) para que no se descuadren si cambia el orden.
+    columnStyles: Object.fromEntries(Object.entries(PDF_WIDTHS)
+      .map(([key, cellWidth]) => [INVENTORY_COLUMNS.findIndex(([k]) => k === key), { cellWidth }])),
     didDrawPage: (data) => {
       doc.setFontSize(8);
       doc.text(`Página ${data.pageNumber}`, pageWidth - 24, doc.internal.pageSize.getHeight() - 6);

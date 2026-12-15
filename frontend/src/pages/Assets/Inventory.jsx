@@ -30,7 +30,10 @@ const FIELDS = [
   ["especialidad", "Especialidad"],
   ["plataforma", "Plataforma"],
   ["tipo", "Tipo"],
-  ["dispositivo", "Dispositivo"],
+  ["fabricante", "Fabricante"],
+  ["modelo", "Modelo"],
+  // En la base la columna sigue llamándose "dispositivo"; en pantalla se muestra como Hostname.
+  ["dispositivo", "Hostname"],
   ["estado", "Estado"],
   ["soporte_fabricante", "Soporte Fabricante"],
   ["criticidad", "Criticidad"],
@@ -47,8 +50,6 @@ const FIELDS = [
   ["so", "Sistema operativo"],
   ["version", "Versión"],
   ["firmware", "Firmware"],
-  ["fabricante", "Fabricante"],
-  ["modelo", "Modelo"],
   ["serial", "Serial"],
   ["licencia", "Licencia"],
   ["eos", "EOS"],
@@ -106,7 +107,9 @@ export default function Inventory() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
-  const canEdit = readStoredUser()?.rol === "assets_admin";
+  // Editar: Assets Admin y administrador general. Eliminar: solo Assets Admin.
+  const canEdit = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
+  const canDelete = readStoredUser()?.rol === "assets_admin";
   // Exportar Excel/PDF: solo administradores (general y de Assets); los viewer no ven los botones.
   const canExport = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
   const [exporting, setExporting] = useState("");
@@ -306,7 +309,7 @@ export default function Inventory() {
 
   // Eliminar: solo después de confirmar en la ventana emergente.
   const deleteDevice = async () => {
-    if (!selected || !canEdit || deleting) return;
+    if (!selected || !canDelete || deleting) return;
     setDeleting(true);
     setDeleteError("");
     try {
@@ -431,11 +434,11 @@ export default function Inventory() {
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <label className="space-y-2">
-            <span className="text-xs font-medium text-slate-600">ID, dispositivo, serial, IP, fabricante, modelo o comentario</span>
+            <span className="text-xs font-medium text-slate-600">ID, hostname, serial, IP, fabricante, modelo o comentario</span>
             <div className="relative">
               <Search size={16} className="absolute left-3 top-3 text-slate-400" />
               <input value={filters.q} onChange={(e) => updateFilter("q", e.target.value)}
-                placeholder="Buscar por ID, dispositivo, modelo o comentario"
+                placeholder="Buscar por ID, hostname, modelo o comentario"
                 className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm outline-none focus:border-violet-400" />
             </div>
           </label>
@@ -668,7 +671,7 @@ export default function Inventory() {
                   <Pencil size={16} /> Editar activo
                 </button>
               )}
-              {canEdit && !editing && (
+              {canDelete && !editing && (
                 <button type="button" onClick={() => { setDeleteError(""); setConfirmDelete(true); }}
                   className="inline-flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">
                   <Trash2 size={16} /> Eliminar activo
@@ -752,7 +755,7 @@ export default function Inventory() {
             </p>
             <dl className="mt-4 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-xl bg-slate-50 p-3 text-sm">
               <dt className="text-slate-500">ID</dt><dd className="font-semibold text-slate-800">{selected.id}</dd>
-              <dt className="text-slate-500">Dispositivo</dt><dd className="break-words font-semibold text-slate-800">{display(selected.dispositivo)}</dd>
+              <dt className="text-slate-500">Hostname</dt><dd className="break-words font-semibold text-slate-800">{display(selected.dispositivo)}</dd>
               <dt className="text-slate-500">Serial</dt><dd className="break-words font-semibold text-slate-800">{display(selected.serial)}</dd>
               <dt className="text-slate-500">IP</dt><dd className="break-words font-semibold text-slate-800">{display(selected.ip)}</dd>
             </dl>
