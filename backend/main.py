@@ -25,6 +25,15 @@ except Exception as exc:  # noqa: BLE001
     traceback.print_exc()
     activos_expuestos_router = None
 
+try:
+    from auth.dependencies import require_tac_checkpoint_access
+    from routes.tac_checkpoint import router as tac_checkpoint_router
+except Exception as exc:  # noqa: BLE001
+    import traceback
+    print(f"[tac-checkpoint] módulo deshabilitado, no se pudo cargar: {exc!r}")
+    traceback.print_exc()
+    tac_checkpoint_router = None
+
 app = FastAPI(title="HITSS / SOX Dashboard API", version="1.1.0", swagger_ui_parameters={"defaultModelsExpandDepth": -1})
 
 # Exigir una lista precisa de orígenes para habilitar cookies/credenciales.
@@ -46,6 +55,8 @@ app.include_router(sox_router, dependencies=[Depends(require_sox_access)])
 app.include_router(assets_router, dependencies=[Depends(require_assets_access)])
 if activos_expuestos_router is not None:
     app.include_router(activos_expuestos_router, dependencies=[Depends(require_activos_expuestos_access)])
+if tac_checkpoint_router is not None:
+    app.include_router(tac_checkpoint_router, dependencies=[Depends(require_tac_checkpoint_access)])
 
 @app.get("/", tags=["Salud"])
 def root():

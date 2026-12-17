@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Boxes,
   Construction,
+  LifeBuoy,
   Network,
   Radar,
   ShieldCheck,
@@ -61,6 +62,16 @@ const modules = [
     enabled: true,
     color: "bg-rose-600",
   },
+  {
+    id: "tac_checkpoint",
+    title: "Casos TAC Checkpoint",
+    description:
+      "Bitácora de requerimientos al TAC de Check Point: SLA de atención, solicitantes y evidencias.",
+    icon: LifeBuoy,
+    path: "/tac-checkpoint/dashboard",
+    enabled: true,
+    color: "bg-emerald-600",
+  },
 ];
 
 export default function ModuleSelector() {
@@ -68,7 +79,14 @@ export default function ModuleSelector() {
 
   const loggedUser = readStoredUser();
   const rol = loggedUser?.rol;
-  const allowedModules = modules.filter((module) => module.id === "sox" ? ["administrador", "desarrollador", "gerencial"].includes(rol) : module.id === "assets" ? ["administrador", "assets_admin", "assets_viewer"].includes(rol) : ["administrador", "desarrollador"].includes(rol));
+  // Roles por módulo; assets_admin solo ve Inventario y Casos TAC Checkpoint.
+  const MODULE_ROLES = {
+    sox: ["administrador", "desarrollador", "gerencial"],
+    assets: ["administrador", "assets_admin", "assets_viewer"],
+    tac_checkpoint: ["administrador", "desarrollador", "assets_admin"],
+  };
+  const allowedModules = modules.filter((module) =>
+    (MODULE_ROLES[module.id] || ["administrador", "desarrollador"]).includes(rol));
 
   const handleOpenModule = (module) => {
     if (!module.enabled) return;

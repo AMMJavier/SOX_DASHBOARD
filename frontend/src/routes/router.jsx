@@ -17,6 +17,7 @@ import { assetsRoutes } from "./routerAssets";
 import { networkRoutes } from "./routerNetwork";
 import { maintenanceRoutes } from "./routerMaintenance";
 import { activosExpuestosRoutes } from "./routerActivosExpuestos";
+import { tacCheckpointRoutes } from "./routerTacCheckpoint";
 
 export default function AppRouter() {
   return (
@@ -36,6 +37,7 @@ export default function AppRouter() {
               allowedRoles={[
                 "administrador",
                 "desarrollador",
+                "assets_admin",
               ]}
             >
               <ModuleSelector />
@@ -49,6 +51,7 @@ export default function AppRouter() {
         {networkRoutes}
         {maintenanceRoutes}
         {activosExpuestosRoutes}
+        {tacCheckpointRoutes}
 
         {/* REDIRECCIONES GENERALES */}
         <Route
