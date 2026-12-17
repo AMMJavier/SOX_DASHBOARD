@@ -17,6 +17,7 @@ export const COLUMNAS = [
 
 const ESTADO = { SIN_ATENDER: "Sin atender", EN_ATENCION: "En atención", CERRADO: "Cerrado" };
 const RGB = { SIN_ATENDER: [236, 70, 71], EN_ATENCION: [242, 166, 0], CERRADO: [0, 184, 148] };
+const SEV_RGB = { CRITICA: [200, 30, 30], ALTA: [214, 90, 0], MEDIA: [166, 110, 0], BAJA: [90, 100, 115] };
 const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 function fechaDMY(value) {
@@ -314,8 +315,8 @@ export function exportarPdfGerencial(data) {
   });
   y += 33;
 
-  // Estado de la cartera
-  seccion(doc, M, y, CW, "Estado de la cartera", `${plural(total, "caso", "casos")} en total`);
+  // Estado
+  seccion(doc, M, y, CW, "Estado", `${plural(total, "caso", "casos")} en total`);
   barraEstados(doc, M, y + 6, CW, k, data?.por_estado || []);
   y += 29;
 
@@ -352,17 +353,24 @@ export function exportarPdfGerencial(data) {
   seccion(doc, M, y, CW, "Casos abiertos con más días de atención");
   autoTable(doc, {
     startY: y + 4,
-    head: [["Requerimiento", "Descripción", "Ingreso", "Días", "Estado", "Solicitante"]],
+    head: [["Requerimiento", "Descripción", "Ingreso", "Días", "Estado", "Solicitante", "Severidad"]],
     body: antiguos.length
       ? antiguos.map((c) => [c.numero_requerimiento, corto(c.descripcion, 60), fechaDMY(c.fecha_ingreso),
-        String(c.sla_dias ?? ""), ESTADO[c.estado] || c.estado, c.solicitante || ""])
-      : [["", "No hay casos abiertos", "", "", "", ""]],
+        String(c.sla_dias ?? ""), ESTADO[c.estado] || c.estado, c.solicitante || "", SEVERIDADES[c.severidad]?.label || "—"])
+      : [["", "No hay casos abiertos", "", "", "", "", ""]],
     theme: "plain",
     styles: { fontSize: 7.6, cellPadding: { top: 1.9, bottom: 1.9, left: 1.2, right: 1.2 }, textColor: INK, overflow: "ellipsize", lineColor: RULE },
     headStyles: { fontStyle: "bold", textColor: MUTED, fontSize: 7 },
-    columnStyles: { 0: { cellWidth: 26, fontStyle: "bold" }, 2: { cellWidth: 18 }, 3: { cellWidth: 11, halign: "right" }, 4: { cellWidth: 24 }, 5: { cellWidth: 32 } },
+    columnStyles: { 0: { cellWidth: 26, fontStyle: "bold" }, 2: { cellWidth: 18 }, 3: { cellWidth: 11, halign: "right" }, 4: { cellWidth: 24 }, 5: { cellWidth: 30 }, 6: { cellWidth: 17 } },
     margin: { left: M, right: M },
-    didParseCell: (h) => { if (h.section === "body" && h.column.index === 4) h.cell.styles.cellPadding = { top: 1.9, bottom: 1.9, left: 4.6, right: 1.2 }; },
+    didParseCell: (h) => {
+      if (h.section !== "body") return;
+      if (h.column.index === 4) h.cell.styles.cellPadding = { top: 1.9, bottom: 1.9, left: 4.6, right: 1.2 };
+      const sev = antiguos[h.row.index]?.severidad;
+      if (h.column.index === 6) {
+        if (SEV_RGB[sev]) { h.cell.styles.textColor = SEV_RGB[sev]; h.cell.styles.fontStyle = "bold"; } else h.cell.styles.textColor = MUTED;
+      }
+    },
     didDrawCell: (h) => {
       const { doc: d, cell } = h;
       d.setDrawColor(...(h.section === "head" ? INK : RULE)); d.setLineWidth(h.section === "head" ? 0.3 : 0.15);
