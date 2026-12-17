@@ -6,7 +6,7 @@ import ActivosTable from "../../components/ActivosExpuestos/ActivosTable";
 import EquipoDrawer from "../../components/ActivosExpuestos/EquipoDrawer";
 import EquiposTable from "../../components/ActivosExpuestos/EquiposTable";
 import FilaDrawer from "../../components/ActivosExpuestos/FilaDrawer";
-import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
+import { Badge, ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
 import Pagination from "../../components/common/Pagination";
 import { getInventario, getInventarioEquipos } from "../../services/activosExpuestos/activosExpuestosApi";
 
@@ -15,7 +15,7 @@ const APP_COLUMNS = ["aplicacion", "version", "fabricante", "tipo", "ruta", "com
 
 // Vista principal (un equipo por fila) y vista de aplicaciones (?equipo=...).
 const EQUIPO_KEYS = ["q", "waf", "dominio", "tipo", "comentario"];
-const APP_KEYS = ["q", "equipo", "tipo", "comentario"];
+const APP_KEYS = ["q", "equipo", "aplicacion", "version", "tipo", "comentario"];
 // Filtros que ponen las etiquetas de las tarjetas (un clic los aplica, otro los quita).
 const PICK_KEYS = ["waf", "dominio", "comentario", "tipo"];
 const PAGE_SIZE = 25;
@@ -23,6 +23,24 @@ const EQUIPOS_PAGE_SIZE = 50;
 const NETWORK_FIELDS = ["equipo", "dominio", "ip_waf", "ip_publica", "ip_principal"];
 
 const fmt = (value) => (value == null ? "—" : Number(value).toLocaleString("es-EC"));
+
+// Igual que es_waf del backend: vacío, N/A, NA, guiones, NO o SIN WAF = sin WAF.
+const NO_WAF = new Set(["", "N/A", "NA", "-", "--", "---", "NO", "SIN WAF"]);
+
+// IP WAF del encabezado: cada publicación con su IP o la etiqueta Sin WAF.
+function IpWaf({ value }) {
+  const partes = (value || "").split("|").map((p) => p.trim());
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {partes.map((p, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {i > 0 && <span className="text-slate-300">|</span>}
+          {NO_WAF.has(p.toUpperCase()) ? <Badge color="red">Sin WAF</Badge> : p}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 // Tarjetas informativas (mismo estilo que Inventario de Assets).
 function buildCards(r) {
@@ -64,6 +82,10 @@ function buildCards(r) {
     },
   ];
 }
+
+// Mantiene en el desplegable el valor elegido aunque todavía no lleguen las opciones.
+const conElegido = (opciones, elegido) =>
+  !elegido || (opciones || []).some((o) => o.toLowerCase() === elegido.toLowerCase()) ? opciones || [] : [elegido, ...(opciones || [])];
 
 export default function Inventario() {
   const navigate = useNavigate();
@@ -141,7 +163,7 @@ export default function Inventario() {
   }, [search, filters.q, updateParams]);
 
   const abrirEquipo = (e) => { setNotice(""); updateParams({ equipo: e.equipo, waf: "", dominio: "" }); };
-  const volverAEquipos = () => { setNotice(""); updateParams({ equipo: "", desde_cve: "" }); };
+  const volverAEquipos = () => { setNotice(""); updateParams({ equipo: "", desde_cve: "", aplicacion: "", version: "" }); };
 
   const isPicked = (params) =>
     Object.keys(params).length > 0 && PICK_KEYS.every((k) => (params[k] || "") === filters[k]);
@@ -235,10 +257,10 @@ export default function Inventario() {
 
       {vistaApps && fila && (
         <div className="flex flex-wrap items-start gap-x-8 gap-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
-          {[["Dominio", fila.dominio], ["IP WAF", fila.ip_waf], ["IP pública", fila.ip_publica], ["IP principal", fila.ip_principal]].map(([l, v]) => (
+          {[["Dominio", fila.dominio], ["IP WAF", <IpWaf key="w" value={fila.ip_waf} />], ["IP pública", fila.ip_publica], ["IP principal", fila.ip_principal]].map(([l, v]) => (
             <div key={l} className="min-w-32 max-w-md">
               <p className="text-xs font-bold uppercase text-slate-400">{l}</p>
-              <p className="mt-0.5 whitespace-pre-line break-words text-slate-800">{v || "—"}</p>
+              <div className="mt-0.5 whitespace-pre-line break-words text-slate-800">{v || "—"}</div>
             </div>
           ))}
           <div>
@@ -259,7 +281,14 @@ export default function Inventario() {
           />
         </label>
         {vistaApps ? (
-          <Select label="Tipo" value={filters.tipo} onChange={(v) => updateParams({ tipo: v })} options={data?.opciones?.tipo || []} />
+          <>
+            {/* Al cambiar la aplicación se limpia la versión: las versiones dependen de la aplicación. */}
+            <Select label="Aplicación" value={filters.aplicacion} onChange={(v) => updateParams({ aplicacion: v, version: "" })}
+              options={conElegido(data?.opciones?.aplicacion, filters.aplicacion)} allLabel="Todas" />
+            <Select label="Versión" value={filters.version} onChange={(v) => updateParams({ version: v })}
+              options={conElegido(data?.opciones?.version, filters.version)} allLabel="Todas" />
+            <Select label="Tipo" value={filters.tipo} onChange={(v) => updateParams({ tipo: v })} options={data?.opciones?.tipo || []} />
+          </>
         ) : (
           <>
             <Select label="WAF" value={filters.waf} onChange={(v) => updateParams({ waf: v })} options={[]}

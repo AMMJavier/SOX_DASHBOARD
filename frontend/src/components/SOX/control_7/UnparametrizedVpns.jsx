@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, ChevronDown, ChevronUp, Download, RefreshCw, Search } from "lucide-react";
 import { api } from "../../../services/api";
+import ScrollX from "../../common/ScrollX";
 
 /**
  * VPN extraídas de Check Point que no quedaron parametrizadas: su comentario no tiene el
@@ -81,7 +82,7 @@ export default function UnparametrizedVpns() {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar VPN o comentario"
               className="h-10 w-full rounded-xl border border-slate-300 pl-9 pr-3 text-sm outline-none focus:border-amber-500"/>
           </div>
-          <div className="overflow-x-auto">
+          <ScrollX>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr><th className="px-4 py-3">Nombre VPN</th><th className="px-4 py-3">Motivo</th><th className="px-4 py-3">Comentario en Check Point</th><th className="px-4 py-3">Fecha extracción</th></tr>
@@ -96,7 +97,7 @@ export default function UnparametrizedVpns() {
                 </tr>)}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
           {!items.length && <p className="p-4 text-center text-sm text-slate-500">Ninguna VPN coincide con la búsqueda.</p>}
           <p className="mt-3 text-xs text-slate-500">Para corregirlas, ajusta el comentario de cada VPN en Check Point con el formato esperado y vuelve a sincronizar la campaña.</p>
         </>}

@@ -7,6 +7,7 @@ import { registerExport } from "../../../../utils/sox/control_7/registerExport";
 import { formatDateTime } from "../../../../utils/dateTime";
 import { errorText, getInternalAuditLog } from "../../../../services/sox/control_7/internalVpnService";
 import { ACCESS_LABEL, DECISION_LABEL, INTERNAL_AUDIT_COLUMNS } from "./internalShared";
+import ScrollX from "../../../../components/common/ScrollX";
 
 const SELECT = "h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm";
 const ACTION_LABEL = { MODIFICACION_VALIDACION: "Validación individual", GUARDAR_MASIVO: "Guardado masivo" };
@@ -79,7 +80,7 @@ export default function InternalAuditLog() {
           </select>
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[1100px] border-collapse text-sm">
             <thead><tr className="bg-slate-50 text-left">
               {["Fecha", "Usuario", "Gerente", "Cuenta", "Acceso", "Acción", "Estado anterior", "Estado nuevo", "Observación"].map((h) => <th key={h} className="border-b p-4">{h}</th>)}
@@ -98,7 +99,7 @@ export default function InternalAuditLog() {
               </tr>
             ))}</tbody>
           </table>
-        </div>
+        </ScrollX>
         <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage}/>
         {filtered.length === 0 && <div className="p-8 text-center text-slate-500">No existen registros de auditoría.</div>}
       </div>

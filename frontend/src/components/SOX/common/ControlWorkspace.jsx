@@ -7,6 +7,7 @@ import { ControlHeading, EvidenceKpis, FileTypes, InfoBanner, Panel, Requirement
 import ControlReminderPanel from "./ControlReminderPanel";
 import ControlMailPanel from "./ControlMailPanel";
 import { formatDateTime } from "../../../utils/dateTime";
+import ScrollX from "../../common/ScrollX";
 
 // Controles con correo formal + archivado automático.
 const MAIL_CONTROLS = [1, 2, 3, 5];
@@ -295,7 +296,7 @@ export default function ControlWorkspace({ config }) {
         </div>}
         {loadingRecords ? <p className="text-sm text-slate-500">Consultando evidencias...</p> : evidenceRows.length === 0
           ? <Empty title="Sin evidencias registradas" description="No existen documentos cargados en el período seleccionado."/>
-          : <div className="overflow-x-auto"><table className="w-full min-w-[960px] table-fixed text-left text-sm"><colgroup><col className="w-40"/><col/><col className="w-56"/><col className="w-40"/><col className="w-64"/></colgroup><thead className="bg-slate-100 text-slate-600"><tr>
+          : <ScrollX><table className="w-full min-w-[960px] table-fixed text-left text-sm"><colgroup><col className="w-40"/><col/><col className="w-56"/><col className="w-40"/><col className="w-64"/></colgroup><thead className="bg-slate-100 text-slate-600"><tr>
               <th className="px-3 py-3">Fecha de carga</th><th className="px-3 py-3">Documento</th><th className="px-3 py-3">Tipo / referencia</th><th className="px-3 py-3">Revisión</th><th className="px-3 py-3">Acciones</th>
             </tr></thead><tbody>{pageRows.map((item) => {
               const download = (id, name) => downloadControlEvidence(config.number, id, name).catch((e) => setFeedback(e.message));
@@ -368,7 +369,7 @@ export default function ControlWorkspace({ config }) {
                 <button type="button" className={SECONDARY} disabled={currentPage >= pageCount} onClick={() => setEvidencePage(currentPage + 1)}>Siguiente</button>
               </div>
             </div>}
-          </div>}
+          </ScrollX>}
       </Panel>
       {isControl1 && mailPanel}
       {canWrite && <Panel title={isControl1 ? "Cargar evidencia (solo de ser necesario)" : "Cargar evidencia"} description="Archivos PDF, EML, MSG, Word, Excel o imágenes; máximo 15 MB por archivo.">
@@ -430,8 +431,8 @@ export default function ControlWorkspace({ config }) {
 
     {currentView === "historial" && <Panel title="Historial de actividad" description="Registro auditado de cargas, consultas y revisiones; fecha y hora de Ecuador (UTC-5).">
       {history.length === 0 ? <Empty title="Sin eventos de auditoría" description="No hay cambios registrados para el período seleccionado."/>
-        : <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-100"><tr><th className="px-3 py-3">Fecha</th><th className="px-3 py-3">Acción</th><th className="px-3 py-3">Documento / cuenta</th><th className="px-3 py-3">Usuario</th></tr></thead>
-            <tbody>{history.map((item) => <tr key={item.id} className="border-t"><td className="px-3 py-3">{formatDateTime(item.fecha)}</td><td className="px-3 py-3">{item.accion}</td><td className="px-3 py-3">{item.archivo}{item.cuenta_evento ? <p className="text-xs text-slate-500">Cuenta: {item.cuenta_evento} · Evento #{item.evento_id}</p> : null}</td><td className="px-3 py-3">{item.usuario}</td></tr>)}</tbody></table></div>}
+        : <ScrollX><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-100"><tr><th className="px-3 py-3">Fecha</th><th className="px-3 py-3">Acción</th><th className="px-3 py-3">Documento / cuenta</th><th className="px-3 py-3">Usuario</th></tr></thead>
+            <tbody>{history.map((item) => <tr key={item.id} className="border-t"><td className="px-3 py-3">{formatDateTime(item.fecha)}</td><td className="px-3 py-3">{item.accion}</td><td className="px-3 py-3">{item.archivo}{item.cuenta_evento ? <p className="text-xs text-slate-500">Cuenta: {item.cuenta_evento} · Evento #{item.evento_id}</p> : null}</td><td className="px-3 py-3">{item.usuario}</td></tr>)}</tbody></table></ScrollX>}
     </Panel>}
 
     {currentView === "alertas" && <div className="space-y-5">

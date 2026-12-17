@@ -407,7 +407,11 @@ def history(db, *, campaign_id=None, year=None, manager="", status="", tipo="", 
         params["p_q"] = f"%{search.strip().lower()}%"
     return _rows(db.execute(text(f"""
         SELECT i.ID AS "id", c.NOMBRE_CAMPANA AS "campaign_name", c.ESTADO AS "campaign_status",
-               c.FECHA_LIMITE AS "deadline", c.FECHA_FIN AS "closed_at", i.USUARIO AS "usuario",
+               c.FECHA_LIMITE AS "deadline",
+               -- Cierre real: cuando se pulsó "Cerrar campaña" (paso de las externas al histórico).
+               CASE WHEN c.ESTADO = 'CERRADA' THEN (SELECT MAX(h.FECHA_CIERRE) FROM AUTOM.CHECKPOINT_HISTORICO h
+                                                    WHERE h.ID_CAMPANA = c.ID_CAMPANA) END AS "closed_at",
+               i.USUARIO AS "usuario",
                i.NOMBRE AS "nombre", i.TIPO_ACCESO AS "tipo_acceso", i.GERENTE AS "gerente",
                i.ESTADO AS "estado", CASE WHEN i.CONFIRMACION = 1 AND i.ESTADO NOT IN ('no pertenece', 'otro') THEN 1 ELSE 0 END AS "confirmacion", i.OBSERVACION AS "observacion",
                i.CONFIRMADO_POR AS "confirmado_por", i.FECHA_MODIFICACION AS "fecha_modificacion"

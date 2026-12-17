@@ -27,7 +27,7 @@ export default function Login() {
       if (!result.access_token) throw new Error("El servidor no devolvió un token JWT");
       const profile = await getCurrentUser(result.access_token);
       const user = saveSession(result.access_token, profile);
-      if (user.rol === "assets_admin" || user.rol === "assets_viewer") {
+      if (user.rol === "assets_viewer") {
         navigate("/assets/dashboard", { replace: true });
       } else if (user.rol === "gerencial") {
         navigate("/SOX/Controls/Control_7/dashboard", { replace: true });

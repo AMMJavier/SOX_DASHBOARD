@@ -140,6 +140,8 @@ def build_filters(
     waf: Optional[str] = None,
     dominio: Optional[str] = None,
     comentario: Optional[str] = None,
+    aplicacion: Optional[str] = None,
+    version: Optional[str] = None,
 ) -> tuple:
     """Devuelve (condiciones SQL que empiezan con AND, parámetros)."""
     clauses, params = [], {}
@@ -152,6 +154,11 @@ def build_filters(
     if tipo:
         params["tipo"] = tipo.strip().lower()
         clauses.append("LOWER(TRIM(COALESCE(tipo, ''))) = :tipo")
+    # Filtros exactos (desplegables de la vista de aplicaciones de un equipo).
+    for campo, valor in (("aplicacion", aplicacion), ("version", version)):
+        if valor and valor.strip():
+            params[campo] = valor.strip().lower()
+            clauses.append(f"LOWER(TRIM(COALESCE({campo}, ''))) = :{campo}")
     _con_sin(clauses, waf, WAF_SQL)
     _con_sin(clauses, dominio, DOMINIO_SQL)
     _con_sin(clauses, comentario, COMENTARIO_SQL)

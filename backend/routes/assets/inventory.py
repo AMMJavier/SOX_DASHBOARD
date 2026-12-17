@@ -9,7 +9,14 @@ from sqlalchemy.orm import Session
 from database.assets_database import get_assets_db, set_audit_context
 from auth.dependencies import get_current_user
 from models import Usuario
-from .upload import validate_row, ALLOWED_COLUMNS, INVALID_SERIALS, EOS_SIN_DEFINIR, normalize_eos
+from .upload import validate_row, ALLOWED_COLUMNS, INVALID_SERIALS, EOS_SIN_DEFINIR, normalize_eos, eos_valido, soporte_por_eos
+
+
+def normalize_eos_safe(value):
+    try:
+        return normalize_eos(value)
+    except (ValueError, TypeError):
+        return None
 
 router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
@@ -262,6 +269,16 @@ def update_inventory_device(
     if invalid:
         raise HTTPException(status_code=422, detail=f"Campos no permitidos: {', '.join(invalid)}")
 
+    # En la edición web un EOS mal escrito se avisa (en las cargas queda 2099-12-31).
+    eos_txt = str(changes.get("eos") or "").strip()
+    if eos_txt and eos_txt not in {"-", "–", "—"}:
+        parsed = eos_valido(eos_txt)
+        if parsed is None and normalize_eos_safe(eos_txt) != EOS_SIN_DEFINIR:
+            raise HTTPException(
+                status_code=422,
+                detail="Fecha EOS no válida. Usa por ejemplo 2027/11/30 o 30/11/2027 (desde 1990).",
+            )
+
     try:
         normalized, _ = validate_row(changes)
     except (ValueError, TypeError) as exc:
@@ -296,6 +313,13 @@ def update_inventory_device(
                     continue
             if previous != value:
                 altered[col] = value
+
+        # El Soporte Fabricante se calcula siempre desde el EOS final del equipo.
+        soporte = soporte_por_eos(altered.get("eos", before.get("eos")))
+        if (before.get("soporte_fabricante") or "") != soporte:
+            altered["soporte_fabricante"] = soporte
+        else:
+            altered.pop("soporte_fabricante", None)
 
         # Impedir que al editar fabricante/serial se cree otra identidad igual.
         if altered and ("serial" in altered or "fabricante" in altered):
@@ -336,14 +360,14 @@ def delete_inventory_device(
     db: Session = Depends(get_assets_db),
     current: Usuario = Depends(get_current_user),
 ):
-    """Elimina un activo (solo assets_admin; la web pide confirmación antes).
+    """Elimina un activo (assets_admin y administrador; la web pide confirmación antes).
 
     El trigger trg_inventario_dispositivos_audit registra el DELETE (dispositivo / serial).
     Además se guarda en el historial una copia COMPLETA del registro (campo
     'registro_completo', JSON) para poder restaurarlo si se eliminó por error.
     """
-    if current.rol != "assets_admin":
-        raise HTTPException(status_code=403, detail="Solo Assets Admin puede eliminar activos.")
+    if current.rol not in ("assets_admin", "administrador"):
+        raise HTTPException(status_code=403, detail="Solo Assets Admin o Administrador pueden eliminar activos.")
     try:
         set_audit_context(db, current.username, "ELIMINACION_WEB")
         row = db.execute(

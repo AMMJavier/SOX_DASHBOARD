@@ -10,6 +10,7 @@ import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
 import Pagination from "../../components/common/Pagination";
 import { getCves } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
+import ScrollX from "../../components/common/ScrollX";
 
 const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "producto"];
 const PAGE_SIZE = 25;
@@ -149,7 +150,7 @@ export default function Cves() {
       <p className="text-sm text-slate-500">{data ? `${data.total} registro(s)` : ""}</p>
 
       {/* Alto limitado a la pantalla: la barra horizontal queda siempre a la vista, no al final de la página. */}
-      <div className="max-h-[calc(100vh-9rem)] overflow-auto rounded-2xl border border-slate-200 bg-white">
+      <ScrollX className="overflow-clip rounded-2xl border border-slate-200 bg-white">
         <table className="min-w-full text-sm">
           <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
             <tr>
@@ -199,7 +200,7 @@ export default function Cves() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       <Pagination currentPage={page} totalPages={totalPages} onPageChange={(p) => updateParams({ page: String(p) })} />
 
       {selected && <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged} />}

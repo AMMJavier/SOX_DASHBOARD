@@ -5,6 +5,20 @@
  */
 
 const text = (v) => (v === null || v === undefined || v === "" ? "-" : String(v));
+import { formatDateTime } from "../../dateTime";
+
+// Fechas de Oracle (UTC) en hora de Ecuador, como en pantalla.
+const dateEc = (v) => (v ? formatDateTime(v, { seconds: false }) : "-");
+// Estado del histórico de VPN externas, igual que en VPN internas: confirmada = Confirmado;
+// sin confirmar en campaña cerrada o vencida = Vencido; "No pertenece" / "Otro" no confirman.
+export function historyStatus(item) {
+  if (!item.manager) return "Sin Responsable";
+  const reported = ["no pertenece", "otro"].includes(String(item.status || "").toLowerCase());
+  if (Number(item.confirmacion) === 1 && !reported) return "Confirmado";
+  const late = item.campaign_status === "CERRADA" || (item.deadline && new Date(item.deadline) < new Date());
+  return late ? "Vencido" : "Pendiente";
+}
+
 const date = (v) => (v ? String(v).replace("T", " ").slice(0, 19) : "-");
 
 /** Campañas > Validaciones de campaña activa (/sox/campaign/validations). */
@@ -27,11 +41,11 @@ export const HISTORY_COLUMNS = [
   { header: "REQ", value: (i) => text(i.req), width: 22 },
   { header: "Nombre VPN", value: (i) => text(i.vpn ?? i.nombre_vpn), width: 34 },
   { header: "Gerente", value: (i) => text(i.manager), width: 30 },
-  { header: "Estado", value: (i) => text(i.status), width: 14 },
+  { header: "Estado", value: (i) => historyStatus(i), width: 16 },
   { header: "Decisión", value: (i) => text(i.decision), width: 14 },
   { header: "Observación", value: (i) => text(i.observation), width: 44 },
-  { header: "Fecha límite", value: (i) => date(i.deadline), width: 20 },
-  { header: "Cierre", value: (i) => date(i.closed_at), width: 20 },
+  { header: "Fecha límite", value: (i) => dateEc(i.deadline), width: 20 },
+  { header: "Cierre", value: (i) => dateEc(i.closed_at), width: 20 },
 ];
 
 /** Logs de auditoría del Control 7. */

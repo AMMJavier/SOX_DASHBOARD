@@ -8,6 +8,7 @@ import { registerExport } from "../../../../utils/sox/control_7/registerExport";
 import { formatDateTime } from "../../../../utils/dateTime";
 import { errorText, getInternalHistory, getInternalHistoryFilters } from "../../../../services/sox/control_7/internalVpnService";
 import { ACCESS_LABEL, DECISION_LABEL, INTERNAL_HISTORY_COLUMNS, hasDecision } from "./internalShared";
+import ScrollX from "../../../../components/common/ScrollX";
 
 const SELECT = "h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm";
 
@@ -89,10 +90,10 @@ export default function InternalHistory() {
           </select>
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[1200px] border-collapse text-sm">
             <thead><tr className="bg-slate-50 text-left">
-              {["Campaña", "Cuenta", "Nombre", "Acceso", "Gerente", "Estado", "Decisión", "Observación", "Fecha Límite", "Confirmó"].map((h) => <th key={h} className="border-b border-slate-200 p-4">{h}</th>)}
+              {["Campaña", "Cuenta", "Nombre", "Acceso", "Gerente", "Estado", "Decisión", "Observación", "Fecha Límite", "Cierre", "Confirmó"].map((h) => <th key={h} className="border-b border-slate-200 p-4">{h}</th>)}
             </tr></thead>
             <tbody>{visible.map((item) => (
               <tr key={item.id} className="hover:bg-slate-50">
@@ -105,11 +106,12 @@ export default function InternalHistory() {
                 <td className="border-b border-slate-100 p-4">{hasDecision(item) ? DECISION_LABEL[item.estado] : "-"}</td>
                 <td className="border-b border-slate-100 p-4">{item.observacion || "-"}</td>
                 <td className="border-b border-slate-100 p-4">{item.deadline ? formatDateTime(item.deadline, { seconds: false }) : "-"}</td>
+                <td className="border-b border-slate-100 p-4">{item.closed_at ? formatDateTime(item.closed_at, { seconds: false }) : "-"}</td>
                 <td className="border-b border-slate-100 p-4">{item.confirmado_por || "-"}</td>
               </tr>
             ))}</tbody>
           </table>
-        </div>
+        </ScrollX>
         <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage}/>
         {message && <div className="p-8 text-center text-slate-500">{message}</div>}
       </div>

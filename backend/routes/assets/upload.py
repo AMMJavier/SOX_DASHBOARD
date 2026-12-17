@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import re
+import unicodedata
 from typing import Any, Dict, List
 import csv, io
 
@@ -48,6 +49,29 @@ TEXT_COLUMNS = {
 REQUIRED_COLUMNS = set()  # Sin campos obligatorios temporalmente
 
 ALLOWED_COLUMNS = set(TEXT_COLUMNS) | {"eos"}
+
+# Encabezados del Excel exportado desde Inventario (y variantes comunes), sin tildes
+# y en minúscula, para poder volver a subir el archivo descargado tal cual.
+COLUMN_ALIASES = {
+    "hostname": "dispositivo",
+    "mascara": "mask",
+    "region": "region",
+    "sistema operativo": "so",
+    "version": "version",
+    "soporte fabricante": "soporte_fabricante",
+}
+
+
+def canonical_column(name):
+    """Nombre interno de la columna ('Hostname' -> dispositivo, 'Máscara' -> mask)."""
+    key = str(name or "").strip().lower()
+    if key in ALLOWED_COLUMNS:
+        return key
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKD", key) if not unicodedata.combining(c)
+    )
+    plain = re.sub(r"\s+", " ", plain.replace("_", " ")).strip()
+    return COLUMN_ALIASES.get(plain, plain.replace(" ", "_"))
 
 # Identificadores genéricos que no representan un equipo físico.
 INVALID_SERIALS = {
@@ -244,7 +268,9 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
         if existing is None:
             # Los campos de texto vacíos se guardan como NULL (validate_row).
             # EOS mantiene la fecha provisional porque la columna es DATE NOT NULL.
-            row = {**{column: None for column in TEXT_COLUMNS}, "eos": EOS_SIN_DEFINIR, **row}
+            row = {**{column: None for column in TEXT_COLUMNS}, **row}
+            row["eos"] = row.get("eos") or EOS_SIN_DEFINIR
+            row["soporte_fabricante"] = soporte_por_eos(row["eos"])
             columns = list(row.keys())
 
             statement = text(f"""
@@ -257,13 +283,20 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
             counters["insertados"] += 1
             continue
 
+        # Soporte según el EOS final: el del archivo si trae uno (real o 31/12/2099
+        # escrito a propósito); si viene vacío o no reconocible, el que ya tenía.
+        eos_final = row.get("eos")
+        if eos_final is None:
+            eos_final = existing.get("eos")
+        row = {**row, "soporte_fabricante": soporte_por_eos(eos_final)}
+
         # Compara únicamente las columnas presentes en el archivo.
         changes = {}
 
         for column, new_value in row.items():
-            # No sobrescribir datos existentes ni generar auditoría por guiones,
-            # vacíos o EOS provisional provenientes del CSV/formulario.
-            if new_value is None or (column == "eos" and new_value == EOS_SIN_DEFINIR):
+            # No sobrescribir datos existentes ni generar auditoría por guiones
+            # o vacíos provenientes del CSV/formulario.
+            if new_value is None:
                 continue
             old_value = existing[column]
 
@@ -277,6 +310,16 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
                     continue
             if old_value != new_value:
                 changes[column] = new_value
+
+        # Con un EOS real en el archivo, la columna Comentario vacía se respeta:
+        # se borra el comentario anterior (p. ej. "EOS No anunciado" ya no aplica).
+        eos_archivo = row.get("eos")
+        if (
+            "comentario" in row and row["comentario"] is None
+            and eos_archivo is not None and eos_archivo != EOS_SIN_DEFINIR
+            and str(existing.get("comentario") or "").strip()
+        ):
+            changes["comentario"] = None
 
         if not changes:
             counters["sin_cambios"] += 1
@@ -324,6 +367,57 @@ ESTADOS = {
 }
 SOPORTES = {"vigente": "Vigente", "no vigente": "No Vigente"}
 
+# Rango de un EOS coherente; fuera de él (o sin formato reconocible) queda "EOS sin definir".
+EOS_MINIMO = date(1990, 1, 1)
+
+
+def eos_valido(value):
+    """Fecha EOS real y coherente, o None si no se reconoce o está fuera de rango."""
+    try:
+        parsed = normalize_eos(value)
+    except (ValueError, TypeError):
+        return None
+    return parsed if EOS_MINIMO <= parsed < EOS_SIN_DEFINIR else None
+
+
+def eos_de_carga(value):
+    """EOS de una fila de carga o edición.
+
+    - Fecha real (1990 a 2099)                      -> esa fecha.
+    - 31/12/2099 o "Sin definir" escritos a propósito -> 2099-12-31 (sí sobrescribe).
+    - Texto no reconocible o fuera de rango          -> None: no cambia el EOS que ya tenía
+      el equipo; un equipo nuevo queda con 2099-12-31 (save_inventory_items).
+    """
+    parsed = eos_valido(value)
+    if parsed is not None:
+        return parsed
+    if str(value).strip().lower() in {"sin definir", "eos sin definir"}:
+        return EOS_SIN_DEFINIR
+    try:
+        return EOS_SIN_DEFINIR if normalize_eos(value) == EOS_SIN_DEFINIR else None
+    except (ValueError, TypeError):
+        return None
+
+
+def hoy_ecuador():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Guayaquil")).date()
+    except Exception:
+        return date.today()
+
+
+def soporte_por_eos(eos):
+    """Soporte Fabricante según el EOS final del equipo.
+
+    EOS sin definir (2099-12-31) o EOS hoy/futuro = Vigente; EOS ya pasado = No Vigente.
+    """
+    if isinstance(eos, datetime):
+        eos = eos.date()
+    if not isinstance(eos, date) or eos >= EOS_SIN_DEFINIR:
+        return "Vigente"
+    return "Vigente" if eos >= hoy_ecuador() else "No Vigente"
+
 
 def normalize_estado(value):
     value = re.sub(r"\s+", " ", str(value)).strip()
@@ -341,7 +435,7 @@ def validate_row(raw_row):
     estado_soporte = None
 
     for original_key, value in raw_row.items():
-        key = str(original_key).strip().lower()
+        key = canonical_column(original_key)
         if key not in ALLOWED_COLUMNS:
             ignored.append(str(original_key))
             continue
@@ -350,11 +444,12 @@ def validate_row(raw_row):
         # Aplica tanto para archivos CSV como para edición manual/PATCH.
         raw_text = "" if value is None else str(value).strip()
         if not raw_text or raw_text in {"-", "–", "—"}:
-            cleaned[key] = EOS_SIN_DEFINIR if key == "eos" else None
+            # EOS vacío = sin dato nuevo (no borra el que ya tiene el equipo).
+            cleaned[key] = None
             continue
 
         if key == "eos":
-            cleaned[key] = normalize_eos(value)
+            cleaned[key] = eos_de_carga(value)
             continue
 
         if not isinstance(value, str):
@@ -401,6 +496,14 @@ def validate_row(raw_row):
         soporte = normalize_soporte(estado_soporte)
         if soporte in SOPORTES.values():
             cleaned["soporte_fabricante"] = soporte
+
+    # El soporte se calcula siempre desde el EOS (manda sobre lo que diga el archivo).
+    # Al guardar se recalcula con el EOS final del equipo (save_inventory_items / edición web).
+    if cleaned.get("eos") is not None:
+        cleaned["soporte_fabricante"] = soporte_por_eos(cleaned["eos"])
+    else:
+        # Sin EOS nuevo, el soporte se recalcula al guardar con el EOS del equipo.
+        cleaned.pop("soporte_fabricante", None)
 
     return cleaned, ignored
 
@@ -503,10 +606,8 @@ async def preview_csv(
         try:
             decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo debe estar codificado en UTF-8.",
-            )
+            # Excel en español guarda "CSV (delimitado por comas)" en Windows-1252.
+            decoded = content.decode("cp1252", errors="replace")
 
         allowed_delimiters = {"$", ",", ";", "\t", "|"}
         if delimiter == "tab":
@@ -525,7 +626,7 @@ async def preview_csv(
                 candidates = []
                 for candidate in ("$", ",", ";", "\t", "|"):
                     cells = next(csv.reader(io.StringIO(decoded), delimiter=candidate), [])
-                    matches = sum(cell.strip().lower() in ALLOWED_COLUMNS for cell in cells)
+                    matches = sum(canonical_column(cell) in ALLOWED_COLUMNS for cell in cells)
                     candidates.append((matches, candidate))
                 best = max(candidates, key=lambda x: x[0])
                 if best[0] < 2:
@@ -575,7 +676,7 @@ async def preview_csv(
         ]
 
         normalized_columns = [
-            column.lower()
+            canonical_column(column)
             for column in original_columns
         ]
 
@@ -589,13 +690,13 @@ async def preview_csv(
         valid_columns = [
             column
             for column in original_columns
-            if column.lower() in ALLOWED_COLUMNS
+            if canonical_column(column) in ALLOWED_COLUMNS
         ]
 
         ignored_columns = [
             column
             for column in original_columns
-            if column.lower() not in ALLOWED_COLUMNS
+            if canonical_column(column) not in ALLOWED_COLUMNS
         ]
 
         records = []

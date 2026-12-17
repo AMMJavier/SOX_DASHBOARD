@@ -14,6 +14,10 @@ export function internalStatus(item, campaignExpired) {
 }
 
 const text = (v) => (v === null || v === undefined || v === "" ? "-" : String(v));
+import { formatDateTime } from "../../../../utils/dateTime";
+
+// Fechas de Oracle (UTC) en hora de Ecuador, como en pantalla.
+const dateEc = (v) => (v ? formatDateTime(v, { seconds: false }) : "-");
 const date = (v) => (v ? String(v).replace("T", " ").slice(0, 19) : "-");
 
 export const INTERNAL_CAMPAIGN_COLUMNS = [
@@ -43,5 +47,6 @@ export const INTERNAL_AUDIT_COLUMNS = [
 export const INTERNAL_HISTORY_COLUMNS = [
   { header: "Campaña", value: (i) => text(i.campaign_name), width: 30 },
   ...INTERNAL_CAMPAIGN_COLUMNS,
-  { header: "Fecha límite", value: (i) => date(i.deadline), width: 20 },
+  { header: "Fecha límite", value: (i) => dateEc(i.deadline), width: 20 },
+  { header: "Cierre", value: (i) => dateEc(i.closed_at), width: 20 },
 ];

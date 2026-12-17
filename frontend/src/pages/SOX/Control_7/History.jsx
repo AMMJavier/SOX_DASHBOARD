@@ -6,7 +6,9 @@ import { getHistory, getHistoryFilters } from "../../../services/sox/control_7/h
 import { exportToExcel } from "../../../utils/sox/control_7/exportExcel";
 import { exportToPdf } from "../../../utils/sox/control_7/exportPdf";
 import { registerExport } from "../../../utils/sox/control_7/registerExport";
-import { HISTORY_COLUMNS } from "../../../utils/sox/control_7/exportColumns";
+import { HISTORY_COLUMNS, historyStatus } from "../../../utils/sox/control_7/exportColumns";
+import ScrollX from "../../../components/common/ScrollX";
+import { formatDateTime } from "../../../utils/dateTime";
 
 export default function History() {
   const [history, setHistory] = useState([]);
@@ -110,18 +112,6 @@ const paginatedHistory = filteredHistory.slice(
       records: history.length,
     });
   };
-  function getValidityStatus(item){
-
-      if(
-          item.decision === null &&
-          item.deadline &&
-          new Date(item.deadline) < new Date()
-      ){
-          return "Vencida";
-      }
-
-      return "En plazo";
-  }
   return (
     <div>
       <h1 className="text-2xl font-bold">Histórico SOX</h1>
@@ -251,7 +241,7 @@ const paginatedHistory = filteredHistory.slice(
           </select>
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[1200px] border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 text-left">
@@ -263,7 +253,6 @@ const paginatedHistory = filteredHistory.slice(
                 <th className="border-b border-slate-200 p-4">Decisión</th>
                 <th className="border-b border-slate-200 p-4">Observación</th>
                 <th className="border-b border-slate-200 p-4">Fecha Límite</th>
-                <th className="border-b border-slate-200 p-4">Vencimiento</th>
                 <th className="border-b border-slate-200 p-4">Cierre</th>
               </tr>
             </thead>
@@ -285,7 +274,7 @@ const paginatedHistory = filteredHistory.slice(
                
                  
                   <td className="border-b border-slate-100 p-4">
-                    <StatusBadge status={item.status} />
+                    <StatusBadge status={historyStatus(item)} />
                   </td>
                   <td className="border-b border-slate-100 p-4">
                     {item.decision || "-"}
@@ -294,21 +283,16 @@ const paginatedHistory = filteredHistory.slice(
                     {item.observation || "-"}
                   </td>
                   <td className="border-b border-slate-100 p-4">
-                    {item.deadline || "-"}
+                    {item.deadline ? formatDateTime(item.deadline, { seconds: false }) : "-"}
                   </td>
                   <td className="border-b border-slate-100 p-4">
-                  {
-                  getValidityStatus(item)
-                  }
-                  </td>
-                  <td className="border-b border-slate-100 p-4">
-                    {item.closed_at || "-"}
+                    {item.closed_at ? formatDateTime(item.closed_at, { seconds: false }) : "-"}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
         <Pagination
               currentPage={currentPage}
               totalPages={totalPages}

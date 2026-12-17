@@ -328,21 +328,32 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-500">
-                      <tr><th className="px-2 py-2">Equipo</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Producto detectado</th><th className="px-2 py-2">Versión</th><th className="px-2 py-2">Inventario</th></tr>
+                      <tr><th className="px-2 py-2">Equipo</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Producto detectado</th><th className="px-2 py-2">Versión</th></tr>
                     </thead>
                     <tbody>
                       {data.activos.map((a) => (
                         <tr key={a.id} className="border-t border-slate-100" title={a.justificacion ?? ""}>
-                          <td className="px-2 py-1.5 font-semibold text-slate-800">{a.equipo}</td>
+                          <td className="px-2 py-1.5">
+                            {/* El nombre abre el equipo en el inventario, filtrado por el producto; «Regresar al CVE» vuelve aquí. */}
+                            {a.en_inventario ? (
+                              <Link to={inventarioUrl(a, item.id)} title="Ver las aplicaciones de este equipo en el inventario"
+                                className="font-semibold text-rose-600 hover:underline">{a.equipo}</Link>
+                            ) : (
+                              <>
+                                <span className="font-semibold text-slate-800">{a.equipo}</span>
+                                <span className="block text-[11px] text-amber-700"
+                                  title="El archivo de CVEs nombra este equipo, pero ni su nombre ni su IP están en el inventario cargado.">
+                                  Aún no está en el inventario
+                                </span>
+                              </>
+                            )}
+                            {a.en_inventario && a.equipo_inventario && a.equipo_inventario.toLowerCase() !== a.equipo.trim().toLowerCase() && (
+                              <span className="block text-[11px] text-slate-500">En el inventario: {a.equipo_inventario}</span>
+                            )}
+                          </td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.ip)}</td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.producto_detectado)}</td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.version_detectada)}</td>
-                          <td className="px-2 py-1.5">
-                            {a.en_inventario ? (
-                              <Link to={inventarioUrl(a, item.id)} title="Abre el inventario del equipo filtrado por el producto; «Regresar al CVE» vuelve a este detalle."
-                                className="font-semibold text-rose-600 hover:underline">Ver en inventario</Link>
-                            ) : <span className="text-slate-400" title="Ni el nombre ni la IP del equipo están en el inventario cargado.">No figura</span>}
-                          </td>
                         </tr>
                       ))}
                     </tbody>

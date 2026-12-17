@@ -19,6 +19,7 @@ import {
 import "leaflet/dist/leaflet.css";
 
 import { getLocations } from "../../services/assets/catalog";
+import ScrollX from "../../components/common/ScrollX";
 
 // Coordenadas aproximadas del centro de cada ciudad.
 const CITY_COORDINATES = {
@@ -296,7 +297,7 @@ export default function Locations() {
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section className="overflow-clip rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 p-5">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
@@ -321,7 +322,7 @@ export default function Locations() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[500px] text-left text-sm">
             <thead className="bg-slate-100 text-slate-600">
               <tr>
@@ -369,7 +370,7 @@ export default function Locations() {
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
 
         {!loading && filtered.length === 0 && (
           <p className="p-8 text-center text-sm text-slate-500">

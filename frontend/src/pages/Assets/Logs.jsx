@@ -12,6 +12,7 @@ import {
   exportAssetHistoryExcel, exportAssetHistoryPdf,
 } from "../../utils/assets/exportAssetHistory";
 import { formatDateTime, todayEcuador } from "../../utils/dateTime";
+import ScrollX from "../../components/common/ScrollX";
 
 const PAGE_SIZE = 20;
 const DETAIL_PAGE_SIZE = 100;
@@ -277,14 +278,14 @@ export default function Logs() {
         <AlertTriangle size={18} />{error}
       </div>}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section className="overflow-clip rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 p-5">
           <h2 className="font-semibold text-slate-900">Dispositivos con historial</h2>
           <p className="mt-1 text-xs text-slate-500">
             Selecciona «Ver cambios» para consultar fecha, campo, valor anterior y valor actual.
           </p>
         </div>
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-slate-100 text-xs text-slate-600">
               <tr>
@@ -359,7 +360,7 @@ export default function Logs() {
                   })}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4">
           <p className="text-sm text-slate-500">{total} dispositivos con cambios</p>
           <div className="flex items-center gap-3">

@@ -5,6 +5,7 @@ import { getCampaignNotifications, sendCampaignNotifications } from "../../../se
 import { formatDateTime } from "../../../utils/dateTime";
 import Pagination from "../../common/Pagination";
 import ConfirmModal from "../../common/ConfirmModal";
+import ScrollX from "../../common/ScrollX";
 
 const CONTACT = {
   LISTO: { label: "Correo encontrado", className: "text-emerald-700" },
@@ -144,7 +145,7 @@ export default function CampaignNotifications({
               className="text-sm font-semibold text-blue-700 hover:underline">Limpiar</button>
           </>}
         </div>}
-        {open && <div className="mt-3 overflow-x-auto"><table className="w-full border-collapse text-sm">
+        {open && <ScrollX className="mt-3"><table className="w-full border-collapse text-sm">
           <thead><tr className="bg-slate-50 text-left">
             <th className="border-b p-3">Gerente</th><th className="border-b p-3">{itemLabel} (pendientes)</th><th className="border-b p-3">Correo</th>
             <th className="border-b p-3">Contacto</th><th className="border-b p-3">Aviso</th><th className="border-b p-3">Acción</th>
@@ -169,7 +170,7 @@ export default function CampaignNotifications({
           {shownManagers.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Ningún gerente coincide con la búsqueda.</td></tr>}</tbody>
         </table>
           <Pagination currentPage={page} totalPages={Math.ceil(shownManagers.length / PAGE_SIZE)} onPageChange={setPage}/>
-        </div>}
+        </ScrollX>}
       </div>}
 
       {confirmSend !== undefined && <ConfirmModal title="¿Está seguro de que quiere enviar las notificaciones a los gerentes?" icon={Send}

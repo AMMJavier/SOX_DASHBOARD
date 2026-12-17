@@ -5,6 +5,7 @@ import {
 
 import { getHistorial, getHistorialEquipo } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
+import ScrollX from "../../components/common/ScrollX";
 
 const PAGE_SIZE = 20;
 const INITIAL_FILTERS = { q: "", operacion: "", usuario: "", fecha_inicio: "", fecha_fin: "" };
@@ -194,8 +195,8 @@ export default function Historial() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="overflow-x-auto">
+      <section className="overflow-clip rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <ScrollX>
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-slate-100 text-xs text-slate-600">
               <tr>
@@ -282,7 +283,7 @@ export default function Historial() {
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4">
           <p className="text-sm text-slate-500">{Number(data?.total ?? 0).toLocaleString("es-EC")} equipos con movimientos</p>
           <div className="flex items-center gap-3">

@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronRight, Pencil } from "lucide-react";
 
 import { Badge } from "./ui";
+import ScrollX from "../common/ScrollX";
 
 const fmt = (n) => Number(n || 0).toLocaleString("es-EC");
 const Vacio = () => <span className="text-slate-300">—</span>;
@@ -18,8 +19,7 @@ function Dominio({ p }) {
 }
 
 function Waf({ p }) {
-  if (!p.dominios.length) return <span className="text-slate-400">{p.ip_waf || "N/A"}</span>;
-  // Con WAF basta la IP; solo se marca lo que no tiene WAF.
+  // Con WAF basta la IP; lo que no tiene WAF (vacío o N/A, con o sin dominio) lleva la etiqueta.
   return p.con_waf ? <span className="text-slate-700">{p.ip_waf}</span> : <Badge color="red">Sin WAF</Badge>;
 }
 
@@ -30,7 +30,7 @@ function Waf({ p }) {
 export default function EquiposTable({ items, loading, busqueda, onOpen, onEdit, emptyMessage }) {
   const cols = 7;
   return (
-    <div className="max-h-[calc(100vh-9rem)] overflow-auto rounded-2xl border border-slate-200 bg-white">
+    <ScrollX className="overflow-clip rounded-2xl border border-slate-200 bg-white">
       <table className="min-w-full text-sm">
         <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
           <tr>
@@ -87,6 +87,6 @@ export default function EquiposTable({ items, loading, busqueda, onOpen, onEdit,
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   );
 }

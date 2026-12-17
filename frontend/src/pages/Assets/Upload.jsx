@@ -252,7 +252,9 @@ export default function AssetsUpload() {
       Object.fromEntries(
         Object.entries(row).map(([column, value]) => [
           column,
-          String(value ?? "").trim() || (column === "eos" ? "2099-12-31" : "-"),
+          // Vacío = sin dato: un equipo nuevo queda con EOS 31/12/2099 y uno
+          // existente conserva su EOS (el 31/12/2099 escrito sí lo sobrescribe).
+          String(value ?? "").trim() || "-",
         ])
       )
     );

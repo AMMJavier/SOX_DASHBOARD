@@ -13,6 +13,7 @@ import {
 import { readStoredUser } from "../../../../services/authSession";
 import CampaignNotifications from "../../../../components/SOX/control_7/CampaignNotifications";
 import { ACCESS_LABEL, DECISION_LABEL, INTERNAL_CAMPAIGN_COLUMNS, hasDecision, internalStatus } from "./internalShared";
+import ScrollX from "../../../../components/common/ScrollX";
 
 const SELECT = "h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm";
 
@@ -138,7 +139,7 @@ export default function InternalCampaign() {
           </select>
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-full min-w-[1100px] border-collapse text-sm">
             <thead><tr className="bg-slate-50 text-left">
               <th className="w-10 border-b p-4">
@@ -169,7 +170,7 @@ export default function InternalCampaign() {
               </tr>
             ))}</tbody>
           </table>
-        </div>
+        </ScrollX>
         <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage}/>
         {filtered.length === 0 && <div className="p-8 text-center text-slate-500">No hay registros cargados para la campaña activa.</div>}
       </div>

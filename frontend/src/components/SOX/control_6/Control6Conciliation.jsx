@@ -5,6 +5,7 @@ import { getLatestC6Cut } from "../../../services/sox/control_6/cortes";
 import { previewC6Conciliation, saveC6Conciliation, listC6Conciliations } from "../../../services/sox/control_6/conciliations";
 import { downloadControlEvidence } from "../../../services/sox/common/controlEvidence";
 import { formatDateTime } from "../../../utils/dateTime";
+import ScrollX from "../../common/ScrollX";
 
 const currentYear = new Date().getFullYear();
 const currentSemester = new Date().getMonth() < 6 ? "1" : "2";
@@ -108,7 +109,7 @@ export default function Control6Conciliation({ onViewEvidences }) {
             <option value="todos">Todos</option><option value="coincide">Con accesos LDAP</option><option value="no_coincide">Sin coincidencia</option><option value="ambiguo">Ambiguos</option>
           </select>
         </label>
-        <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-100"><tr>
+        <ScrollX><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-100"><tr>
           <th className="p-3">Cuenta RR. HH.</th><th className="p-3">Grupos LDAP</th><th className="p-3">Resultado</th></tr></thead><tbody>
           {rows.map((row, i) => <tr className="border-b border-slate-100" key={`${row.cuenta_rrhh}-${rowPage}-${i}`}>
             <td className="p-3 font-mono">{row.cuenta_rrhh || "—"}</td>
@@ -116,7 +117,7 @@ export default function Control6Conciliation({ onViewEvidences }) {
             <td className="p-3">{STATUS[row.estado]}{row.motivo ? ` · ${row.motivo}` : ""}</td>
           </tr>)}
           {!rows.length && <tr><td colSpan={3} className="p-5 text-center text-slate-500">No hay resultados para este filtro.</td></tr>}
-        </tbody></table></div>
+        </tbody></table></ScrollX>
         <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
           <span>{filtered.length} resultados · Página {rowPage + 1} de {Math.max(1, Math.ceil(filtered.length / 25))}</span>
           <div className="flex gap-2"><button type="button" className={SECONDARY} disabled={rowPage === 0} onClick={() => setRowPage((p) => p - 1)}>Anterior</button><button type="button" className={SECONDARY} disabled={(rowPage + 1) * 25 >= filtered.length} onClick={() => setRowPage((p) => p + 1)}>Siguiente</button></div>
@@ -133,7 +134,7 @@ export default function Control6Conciliation({ onViewEvidences }) {
       </Panel>
     </>}
     <Panel title="Conciliaciones registradas" description="Cada registro conserva el corte LDAP, el período, el responsable y un informe descargable en Evidencias del Control 6.">
-      <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-100"><tr><th className="p-3">Fecha</th><th className="p-3">Corte</th><th className="p-3">RR. HH.</th><th className="p-3">Hallazgos</th><th className="p-3">Estado</th><th className="p-3">Informe</th></tr></thead>
+      <ScrollX><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-100"><tr><th className="p-3">Fecha</th><th className="p-3">Corte</th><th className="p-3">RR. HH.</th><th className="p-3">Hallazgos</th><th className="p-3">Estado</th><th className="p-3">Informe</th></tr></thead>
         <tbody>{history.map((h) => <tr className="border-b border-slate-100" key={h.id}>
           <td className="p-3">{formatDateTime(h.creado_en)}</td>
           <td className="p-3">#{h.corte_id} · {h.anio}/S{h.semestre}</td>
@@ -142,7 +143,7 @@ export default function Control6Conciliation({ onViewEvidences }) {
           <td className="p-3">{h.estado}</td>
           <td className="p-3"><button type="button" className={SECONDARY} onClick={() => downloadControlEvidence(6, h.evidencia_id, h.archivo).catch((e) => setError(e.message))}><Download size={15}/>PDF</button></td>
         </tr>)}{!history.length && <tr><td colSpan={6} className="p-5 text-center text-slate-500">Aún no hay conciliaciones guardadas.</td></tr>}</tbody>
-      </table></div>
+      </table></ScrollX>
       <div className="mt-4 flex justify-end"><button type="button" className={SECONDARY} onClick={refreshHistory}><RefreshCcw size={16}/>Actualizar historial</button></div>
     </Panel>
   </div>;

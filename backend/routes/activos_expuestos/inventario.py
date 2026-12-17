@@ -28,6 +28,8 @@ def listar(
     waf: Optional[str] = Query(default=None, pattern=CON_SIN),
     dominio: Optional[str] = Query(default=None, pattern=CON_SIN),
     comentario: Optional[str] = Query(default=None, pattern=CON_SIN),
+    aplicacion: Optional[str] = Query(default=None, max_length=500),
+    version: Optional[str] = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=500),
     db: Session = Depends(get_assets_db),
@@ -35,8 +37,10 @@ def listar(
     """Filas con búsqueda, filtros y paginación, más las tarjetas del resumen.
 
     Las tarjetas siguen la búsqueda y el equipo, no los filtros de las etiquetas,
-    para que no se vacíen al hacer clic en una de ellas."""
-    where, params = build_filters(q=q, equipo=equipo, tipo=tipo, waf=waf, dominio=dominio, comentario=comentario)
+    para que no se vacíen al hacer clic en una de ellas. Con un equipo elegido, las opciones
+    traen sus aplicaciones y versiones (las versiones, de la aplicación elegida si hay una)."""
+    where, params = build_filters(q=q, equipo=equipo, tipo=tipo, waf=waf, dominio=dominio, comentario=comentario,
+                                  aplicacion=aplicacion, version=version)
     where_resumen, params_resumen = build_filters(q=q, equipo=equipo)
     try:
         total = rows(db, f"SELECT COUNT(*) AS total FROM {TABLE} WHERE 1 = 1 {where}", params)[0]["total"]
@@ -50,6 +54,12 @@ def listar(
         tipos = [r["tipo"] for r in rows(
             db, f"SELECT DISTINCT TRIM(tipo) AS tipo FROM {TABLE} WHERE tipo IS NOT NULL AND TRIM(tipo) <> '' ORDER BY 1")]
         tarjetas = resumen(db, where_resumen, params_resumen)
+        aplicaciones, versiones = [], []
+        if equipo:
+            w_eq, p_eq = build_filters(equipo=equipo)
+            aplicaciones = _distintos(db, "aplicacion", w_eq, p_eq)
+            w_ver, p_ver = build_filters(equipo=equipo, aplicacion=aplicacion)
+            versiones = _distintos(db, "version", w_ver, p_ver)
     except SQLAlchemyError as exc:
         raise db_error(exc)
 
@@ -59,8 +69,16 @@ def listar(
         "page_size": page_size,
         "items": items,
         "resumen": tarjetas,
-        "opciones": {"equipo": equipos, "tipo": tipos},
+        "opciones": {"equipo": equipos, "tipo": tipos, "aplicacion": aplicaciones, "version": versiones},
     }
+
+
+def _distintos(db: Session, campo: str, where: str, params: dict) -> list:
+    """Valores distintos (sin vacíos ni repetidos por mayúsculas) de una columna, ordenados."""
+    return [r["v"] for r in rows(db, f"""
+        SELECT MIN(TRIM({campo})) AS v FROM {TABLE}
+        WHERE TRIM(COALESCE({campo}, '')) <> '' {where}
+        GROUP BY LOWER(TRIM({campo})) ORDER BY LOWER(TRIM({campo}))""", params)]
 
 
 # Datos del equipo que se repiten en cada una de sus aplicaciones.

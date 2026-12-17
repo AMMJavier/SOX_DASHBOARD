@@ -15,7 +15,11 @@ async function request(endpoint, options = {}) {
       const body = await response.json();
       detail = typeof body.detail === "string" ? body.detail : detail;
     } catch {
-      // La respuesta no contiene JSON.
+      // La respuesta no contiene JSON: la cortó el servidor web (nginx) antes de llegar a la API.
+      if (response.status === 413) {
+        detail = "El servidor web rechazó el archivo por su tamaño (HTTP 413). Hay que subir el límite "
+          + "client_max_body_size en la configuración de nginx (la API acepta hasta 50 MB).";
+      }
     }
     throw new Error(detail);
   }

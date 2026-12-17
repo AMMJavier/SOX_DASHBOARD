@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Briefcase, Globe, Lock, Network, Save, Users } from "lucide-react";
 import Pagination from "../../../../components/common/Pagination";
 import { CONFIRMED, DECISIONS, PENDING, REPORTED, summarize } from "./vpnRows";
+import ScrollX from "../../../../components/common/ScrollX";
 
 const ROWS_PER_PAGE = 30;
 const TH = "border-b p-4";
@@ -66,7 +67,7 @@ export default function VpnBox({ tone, title, headers, rows, loading, error, exp
       {error ? <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>
         : loading ? <p className="rounded-xl bg-slate-50 p-8 text-center text-slate-500">Cargando...</p>
         : rows.length === 0 ? <p className="rounded-xl bg-slate-50 p-8 text-center text-slate-500">{emptyText}</p>
-        : <div className="overflow-x-auto">
+        : <ScrollX>
           <table className="w-full min-w-[1000px] border-collapse text-sm">
             <thead><tr className={`text-left ${t.head}`}>
               {[...headers, "Decisión", "Observación", "Confirmación", "Fecha Límite", "Guardar"].map((h) => <th key={h} className={TH}>{h}</th>)}
@@ -107,7 +108,7 @@ export default function VpnBox({ tone, title, headers, rows, loading, error, exp
               );
             })}</tbody>
           </table>
-        </div>}
+        </ScrollX>}
       <Pagination currentPage={current} totalPages={pages} onPageChange={setPage}/>
     </section>
   );

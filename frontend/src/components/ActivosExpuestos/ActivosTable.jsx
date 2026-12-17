@@ -1,4 +1,5 @@
 import { MultiLine, WafBadge } from "./ui";
+import ScrollX from "../common/ScrollX";
 
 const text = (field) => (row) => <MultiLine value={row[field]} />;
 
@@ -24,8 +25,8 @@ export const COLUMNS = {
 export default function ActivosTable({ items, columns, loading, onRowClick, rowKey = "id", emptyMessage = "No hay registros para mostrar." }) {
   const colSpan = columns.length;
   return (
-    // Alto limitado a la pantalla: la barra horizontal siempre queda a la vista.
-    <div className="max-h-[calc(100vh-9rem)] overflow-auto rounded-2xl border border-slate-200 bg-white">
+    // La barra horizontal queda pegada al borde inferior de la pantalla.
+    <ScrollX className="overflow-clip rounded-2xl border border-slate-200 bg-white">
       <table className="min-w-full text-sm">
         <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
           <tr>
@@ -58,6 +59,6 @@ export default function ActivosTable({ items, columns, loading, onRowClick, rowK
             ))}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   );
 }

@@ -7,6 +7,11 @@ from checkpoint.sync_service import sync_checkpoint_oracle
 from datetime import datetime
 
 
+def _fecha_hora(value):
+    # ISO en UTC (como en el histórico de VPN internas); el frontend lo muestra en hora de Ecuador.
+    return value.isoformat() if value else None
+
+
 router = APIRouter(
     tags=["SOX - History"]
 )
@@ -41,7 +46,10 @@ def get_history(
                 H.ESTADO,
                 H.OBSERVACION,
                 H.FECHA_CIERRE,
-                H.FECHA_MODIFICACION
+                H.FECHA_MODIFICACION,
+                C.FECHA_LIMITE,
+                H.CONFIRMACION,
+                C.ESTADO
 
             FROM AUTOM.CHECKPOINT_HISTORICO H
             INNER JOIN AUTOM.CAMPANAS_SOX C
@@ -99,10 +107,12 @@ def get_history(
                 "status": row[7],
                 "decision": row[7],
                 "observation": row[8],
-                "deadline": row[3].strftime('%d-%b-%Y'),
-                "closed_at":
-                    row[9].strftime('%d-%b-%Y')
-                    if row[9] else None,
+                # Fecha límite de la campaña (la misma del histórico de VPN internas).
+                "deadline": _fecha_hora(row[11]),
+                # Cierre: momento en que se pulsó "Cerrar campaña" (fecha de paso al histórico).
+                "closed_at": _fecha_hora(row[9]),
+                "confirmacion": row[12],
+                "campaign_status": row[13],
                 "modified_at":
                     row[10].strftime('%d-%b-%Y %H:%M')
                     if row[10] else None

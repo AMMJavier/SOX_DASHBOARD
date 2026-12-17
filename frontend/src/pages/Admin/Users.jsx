@@ -6,6 +6,7 @@ import {
   createUser, deleteUser, getUserPermissions, listUsers, resetUserPassword, setUserActive, userApiError,
 } from "../../services/usersService";
 import PasswordGenerator from "../../components/common/PasswordGenerator";
+import ScrollX from "../../components/common/ScrollX";
 
 /*
  * Administración de usuarios compartida por SOX (/SOX/Controls/Control_7/users)
@@ -267,7 +268,7 @@ export default function Users() {
                 className={`h-10 w-full rounded-xl border border-slate-300 pl-9 pr-3 text-sm outline-none focus:ring-4 ${accent.ring}`} />
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <ScrollX>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr><th className="px-5 py-3">Usuario</th><th className="px-5 py-3">Proveedor</th><th className="px-5 py-3">Rol</th><th className="px-5 py-3">Estado</th><th className="px-5 py-3 text-right">Acciones</th></tr>
@@ -317,7 +318,7 @@ export default function Users() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
           {!filtered.length && <p className="p-6 text-center text-sm text-slate-500">{query ? "Ningún usuario coincide con la búsqueda." : "No hay usuarios en este módulo."}</p>}
           {filtered.length > 0 && (
             <div className="flex flex-col gap-3 border-t border-slate-200 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">

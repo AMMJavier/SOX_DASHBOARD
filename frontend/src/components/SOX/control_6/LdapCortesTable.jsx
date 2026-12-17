@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getLatestC6Cut, getC6CutAccounts, syncC6Ldap } from "../../../services/sox/control_6/cortes";
 import { Panel, FIELD, PRIMARY, SECONDARY, InfoBanner } from "../common/ControlUI";
 import { formatDateTime } from "../../../utils/dateTime";
+import ScrollX from "../../common/ScrollX";
 
 const PAGE_SIZE = 25;
 
@@ -83,13 +84,13 @@ export default function LdapCortesTable({ onUseAccounts }) {
           <option value="">Ambos grupos</option><option value="RDP">RDP</option><option value="APLICACIONES">Aplicaciones</option>
         </select>
       </div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[540px] text-left text-sm">
+      <ScrollX><table className="w-full min-w-[540px] text-left text-sm">
         <thead className="bg-slate-100"><tr><th className="p-3">Cuenta</th><th className="p-3">Nombre</th><th className="p-3">Grupo</th><th className="p-3">Estado en AD</th></tr></thead>
         <tbody>{entries.map((entry) => <tr key={`${entry.usuario}-${entry.tipo_acceso}`} className="border-b border-slate-100">
           <td className="p-3 font-medium">{entry.usuario}</td><td className="p-3">{entry.nombre || "—"}</td><td className="p-3">{entry.tipo_acceso}</td>
           <td className="p-3">{entry.activo === null ? "No informado" : entry.activo ? "Habilitada" : "Deshabilitada"}</td>
         </tr>)}{!entries.length && <tr><td className="p-5 text-center text-slate-500" colSpan={4}>{loading ? "Consultando..." : "Sin cuentas para este filtro"}</td></tr>}</tbody>
-      </table></div>
+      </table></ScrollX>
       <div className="mt-3 flex items-center justify-between text-xs text-slate-600">
         <span>Registros: {total}. Página {page + 1} de {Math.max(1, Math.ceil(total / PAGE_SIZE))}</span>
         <div className="flex gap-2"><button type="button" className={SECONDARY} disabled={!page || loading} onClick={() => setPage((v) => v - 1)}>Anterior</button><button type="button" className={SECONDARY} disabled={loading || (page + 1) * PAGE_SIZE >= total} onClick={() => setPage((v) => v + 1)}>Siguiente</button></div>

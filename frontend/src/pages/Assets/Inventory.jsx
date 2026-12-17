@@ -24,6 +24,7 @@ import { deleteInventoryDevice, getAllInventory, getInventory, getInventoryOptio
 import { exportInventoryExcel, exportInventoryPdf } from "../../utils/assets/exportInventory";
 import { todayEcuador } from "../../utils/dateTime";
 import { readStoredUser } from "../../services/authSession";
+import ScrollX from "../../components/common/ScrollX";
 
 const FIELDS = [
   ["id", "ID"],
@@ -107,9 +108,9 @@ export default function Inventory() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
-  // Editar: Assets Admin y administrador general. Eliminar: solo Assets Admin.
+  // Editar y eliminar: Assets Admin y administrador general.
   const canEdit = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
-  const canDelete = readStoredUser()?.rol === "assets_admin";
+  const canDelete = canEdit;
   // Exportar Excel/PDF: solo administradores (general y de Assets); los viewer no ven los botones.
   const canExport = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
   const [exporting, setExporting] = useState("");
@@ -536,7 +537,7 @@ export default function Inventory() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section className="overflow-clip rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 p-5">
           <h2 className="font-semibold text-slate-900">
             Dispositivos registrados
@@ -555,7 +556,7 @@ export default function Inventory() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <ScrollX>
           <table className="w-max min-w-full text-left text-sm">
             <thead className="bg-slate-100 text-slate-600">
               <tr>
@@ -598,7 +599,7 @@ export default function Inventory() {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
 
         {!loading && records.length === 0 && !error && (
           <div className="p-12 text-center">

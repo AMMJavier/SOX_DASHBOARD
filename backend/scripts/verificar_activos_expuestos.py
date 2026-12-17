@@ -108,7 +108,7 @@ if db is not None:
     except Exception as exc:  # noqa: BLE001
         falla(f"GET /dashboard/graficos: {exc!r}")
     try:
-        sin = dict(q=None, equipo=None, tipo=None, waf=None, dominio=None, comentario=None)
+        sin = dict(q=None, equipo=None, tipo=None, waf=None, dominio=None, comentario=None, aplicacion=None, version=None)
         r = inventario.listar(**sin, page=1, page_size=5, db=db)
         ok(f"GET /inventario -> {r['total']} registros, primera página con {len(r['items'])}")
         ok(f"tarjetas -> {r['resumen']}")
@@ -207,20 +207,36 @@ try:
     bien = [p["con_waf"] for p in pubs] == [True, False]
     (ok if bien else falla)(f"equipo de prueba: 2 dominios, solo el primero con WAF -> {[p['con_waf'] for p in pubs]}")
 
-    csv = f"Equipo;Aplicación;Versión\n{prueba.upper()} ;apache;2.4\nzz-verificacion-nuevo;openssl;3.0\nzz-verificacion-nuevo;curl;8.0\n"
+    # La carga compara por aplicación (equipo + aplicación + versión + ruta).
+    csv = (f"Equipo;Aplicación;Versión;IP principal\n{prueba.upper()} ;apache;2.4;\n{prueba};NGINX;2.0;\n"
+           "zz-verificacion-nuevo;openssl;3.0;10.0.0.1\nzz-verificacion-nuevo;curl;8.0;10.0.0.1\nzz-verificacion-nuevo;curl;8.0;10.0.0.1\n")
     r = asyncio.run(cargas.cargar_archivo(file=_Archivo("prueba.csv", csv.encode()), simular=True, db=tdb, current=user))
-    bien = r["equipos_nuevos"] == 1 and r["equipos_omitidos"] == 1 and r["filas_insertadas"] == 2
-    (ok if bien else falla)(f"POST /cargas?simular -> nuevos {r['equipos_nuevos']}, omitidos {r['equipos_omitidos']} (esperado 1 y 1)")
+    bien = (r["equipos_nuevos"], r["equipos_ampliados"], r["filas_insertadas"], r["filas_omitidas"], r["filas_repetidas"]) == (1, 1, 3, 1, 1)
+    (ok if bien else falla)(f"POST /cargas?simular -> equipos nuevos {r['equipos_nuevos']}, con apps nuevas {r['equipos_ampliados']}, "
+                            f"filas {r['filas_insertadas']} nuevas / {r['filas_omitidas']} ya existen / {r['filas_repetidas']} repetidas (esperado 1, 1, 3/1/1)")
     r = asyncio.run(cargas.cargar_archivo(file=_Archivo("prueba.csv", csv.encode()), simular=False, db=tdb, current=user))
-    (ok if r["filas_insertadas"] == 2 else falla)(f"POST /cargas -> {r['filas_insertadas']} filas ingresadas, {r['filas_omitidas']} omitidas")
+    (ok if r["filas_insertadas"] == 3 else falla)(f"POST /cargas -> {r['filas_insertadas']} filas ingresadas, {r['filas_omitidas']} omitidas")
+    filtros = dict(q=None, equipo=prueba, tipo=None, waf=None, dominio=None, comentario=None, aplicacion=None, version=None)
+    apache = inventario.listar(**{**filtros, "q": "apache"}, page=1, page_size=5, db=tdb)
+    fila = (apache.get("items") or [{}])[0]
+    (ok if fila.get("dominio") == "zz1.example.com | zz2.example.com" else falla)(
+        f"la aplicación nueva de un equipo existente toma su dominio -> {fila.get('dominio')!r}")
+    r = inventario.listar(**filtros, page=1, page_size=5, db=tdb)
+    (ok if r["opciones"]["aplicacion"] == ["apache", "nginx"] else falla)(f"desplegable Aplicación del equipo -> {r['opciones']['aplicacion']}")
+    r = inventario.listar(**{**filtros, "aplicacion": "NGINX"}, page=1, page_size=5, db=tdb)
+    (ok if r["total"] == 1 and r["opciones"]["version"] == ["2.0"] else falla)(
+        f"filtro Aplicación=nginx -> {r['total']} fila(s), versiones {r['opciones']['version']}")
+    r = inventario.listar(**{**filtros, "version": "2.4"}, page=1, page_size=5, db=tdb)
+    (ok if r["total"] == 1 and r["items"][0]["aplicacion"] == "apache" else falla)(f"filtro Versión=2.4 -> {r['total']} fila(s)")
     r = asyncio.run(cargas.cargar_archivo(file=_Archivo("prueba.csv", csv.encode()), simular=False, db=tdb, current=user))
-    (ok if r["filas_insertadas"] == 0 and r["equipos_omitidos"] == 2 else falla)("segunda carga del mismo archivo -> todo omitido")
+    (ok if r["filas_insertadas"] == 0 and r["filas_omitidas"] == 5 else falla)(
+        f"segunda carga del mismo archivo -> {r['filas_insertadas']} nuevas, {r['filas_omitidas']} omitidas (esperado 0 y 5)")
 
     inventario.eliminar(fila_id=creado["id"], db=tdb, current=user)
     ok("DELETE /inventario -> fila eliminada")
     d = historial.detalle_equipo(equipo=prueba, q=None, operacion=None, usuario=None, fecha_inicio=None, fecha_fin=None, db=tdb)
     ops = sorted(e["operacion"] for e in d["items"])
-    esperado = ["CREACION", "EDICION", "EDICION", "EDICION", "EDICION", "ELIMINACION"]
+    esperado = ["CARGA", "CREACION", "EDICION", "EDICION", "EDICION", "EDICION", "ELIMINACION"]
     (ok if ops == esperado else falla)(f"historial del equipo de prueba -> {ops}")
     d = historial.detalle_equipo(equipo="zz-verificacion-nuevo", q=None, operacion="CARGA", usuario=None, fecha_inicio=None, fecha_fin=None, db=tdb)
     (ok if len(d["items"]) == 1 else falla)(f"historial de la carga -> {len(d['items'])} evento(s) CARGA (esperado 1)")

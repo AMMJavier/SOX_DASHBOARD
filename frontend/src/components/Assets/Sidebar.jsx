@@ -40,9 +40,8 @@ export default function Sidebar() {
 
   const role = user?.rol;
 
-  const isAssetsUser =
-    role === "assets_admin" ||
-    role === "assets_viewer";
+  // assets_viewer solo tiene Assets; assets_admin también usa el portal (Inventario y TAC).
+  const isAssetsUser = role === "assets_viewer";
 
   const canManageAssets = ["administrador", "assets_admin"].includes(role);
 

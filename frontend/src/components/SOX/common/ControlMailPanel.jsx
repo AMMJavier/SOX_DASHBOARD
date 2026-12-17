@@ -5,6 +5,7 @@ import { downloadControlEvidence } from "../../../services/sox/common/controlEvi
 import { FIELD, InfoBanner, Panel, PRIMARY, SECONDARY } from "./ControlUI";
 import RepositoryFilePicker from "./RepositoryFilePicker";
 import { formatDateTime } from "../../../utils/dateTime";
+import ScrollX from "../../common/ScrollX";
 
 const STATUS = {
   PENDIENTE: { label: "Sin confirmar", className: "text-amber-700", help: "Graph no confirmó el envío; revisar el buzón antes de reenviar." },
@@ -205,7 +206,7 @@ export default function ControlMailPanel({
     {showSent && <Panel title="Correos enviados desde SOX" description={eventId ? `Correos de este evento (#${eventId}) y su archivado en el expediente.` : "Estado del envío y de su archivado como evidencia del período seleccionado."}>
       {items.length === 0
         ? <p className="text-sm text-slate-500">No hay correos ni notificaciones enviados desde SOX en este período.</p>
-        : <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr>
+        : <ScrollX><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr>
             <th className="px-3 py-3">Fecha</th><th className="px-3 py-3">Asunto / destinatarios</th><th className="px-3 py-3">Estado</th><th className="px-3 py-3">Evidencia</th>
           </tr></thead><tbody>{items.map((item) => {
             const isNotice = item.origen === "RECORDATORIO";
@@ -228,7 +229,7 @@ export default function ControlMailPanel({
                 {item.estado === "ACEPTADO" && (!isNotice || item.codigo) && <button type="button" disabled={busy} className={PRIMARY} onClick={() => handleArchive(item.id)}>Reintentar archivado</button>}
               </div></td>
             </tr>;
-          })}</tbody></table></div>}
+          })}</tbody></table></ScrollX>}
     </Panel>}
   </div>;
 }

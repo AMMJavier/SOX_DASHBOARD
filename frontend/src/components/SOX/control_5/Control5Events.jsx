@@ -7,6 +7,7 @@ import {
 import { FIELD, PRIMARY, SECONDARY, Panel } from "../common/ControlUI";
 import ControlMailPanel from "../common/ControlMailPanel";
 import { formatDateTime, todayEcuador } from "../../../utils/dateTime";
+import ScrollX from "../../common/ScrollX";
 
 // Un correo SALIENTE no es la aprobación (la emite Jefatura); por eso no se ofrece ese tipo.
 const MAIL_TYPES = [
@@ -140,12 +141,12 @@ export default function Control5Events({ year, evidences = [], canWrite, canVeri
   }
 
   function EvidenceList({ items }) {
-    return items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
+    return items.length ? <ScrollX><table className="w-full min-w-[640px] text-left text-sm">
       <thead className="bg-slate-100 text-slate-600"><tr><th className="p-3">Documento</th><th className="p-3">Tipo</th><th className="p-3">Fecha carga</th><th className="p-3">Estado</th><th className="p-3">Acciones</th></tr></thead>
       <tbody>{items.map((doc) => <tr key={doc.id} className="border-t border-slate-100"><td className="p-3"><span className="font-medium">{doc.nombre_archivo}</span><p className="text-xs text-slate-500">Cargado por {doc.creado_por}</p></td><td className="p-3">{doc.tipo}</td><td className="whitespace-nowrap p-3">{fmt(doc.creado_en)}</td><td className="p-3">{doc.estado}</td><td className="p-3"><div className="flex flex-wrap gap-2">
         <button type="button" className={SECONDARY} onClick={() => downloadControlEvidence(5, doc.id, doc.nombre_archivo).catch((err) => setError(err.message))}>Descargar</button>
         {canVerify && doc.estado === "CARGADA" && <button type="button" disabled={busy} className={SECONDARY} onClick={() => verify(doc)}>Verificar</button>}
-      </div></td></tr>)}</tbody></table></div>
+      </div></td></tr>)}</tbody></table></ScrollX>
       : <p className="p-4 text-sm text-amber-700">Sin archivos registrados en este expediente.</p>;
   }
 
@@ -173,8 +174,8 @@ export default function Control5Events({ year, evidences = [], canWrite, canVeri
     <Panel title="2. Eventos registrados" description={`Expedientes por cuenta en ${year}; no se fusionan eventos por usuario.`}>
       <div className="mb-3 flex justify-end"><button type="button" className={SECONDARY} onClick={() => setRefresh((n) => n + 1)}><RefreshCw size={15}/>Actualizar</button></div>
       {loading ? <p className="p-4 text-sm text-slate-500">Consultando Oracle...</p> : !events.length ? <p className="p-4 text-sm text-slate-500">No hay cambios de administradores registrados en el año.</p>
-        : <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr><th className="p-3">Fecha evento</th><th className="p-3">Cuenta / perfil</th><th className="p-3">Operación</th><th className="p-3">Ticket</th><th className="p-3">Respaldo</th><th className="p-3">Expediente</th></tr></thead>
-          <tbody>{events.map((item) => <tr key={item.id} className="border-t"><td className="whitespace-nowrap p-3">{String(item.fecha_evento).slice(0, 10)}</td><td className="p-3"><p className="font-semibold">{item.cuenta}</p><p className="text-xs text-slate-500">{item.perfil || "Sin perfil especificado"}</p></td><td className="p-3">{item.operacion}</td><td className="p-3">{item.ticket || "—"}</td><td className="p-3"><span className={item.aprobaciones ? "text-emerald-700" : "font-semibold text-amber-700"}>{item.aprobaciones ? "Aprobación adjunta" : "Falta aprobación"}</span><p className="text-xs text-slate-500">{item.total_archivos} documentos</p></td><td className="p-3"><button type="button" className={SECONDARY} onClick={() => setSelection(selection === item.id ? null : item.id)}>{selection === item.id ? <ChevronUp size={15}/> : <ChevronDown size={15}/>} {selection === item.id ? "Cerrar" : "Abrir"}</button></td></tr>)}</tbody></table></div>}
+        : <ScrollX><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr><th className="p-3">Fecha evento</th><th className="p-3">Cuenta / perfil</th><th className="p-3">Operación</th><th className="p-3">Ticket</th><th className="p-3">Respaldo</th><th className="p-3">Expediente</th></tr></thead>
+          <tbody>{events.map((item) => <tr key={item.id} className="border-t"><td className="whitespace-nowrap p-3">{String(item.fecha_evento).slice(0, 10)}</td><td className="p-3"><p className="font-semibold">{item.cuenta}</p><p className="text-xs text-slate-500">{item.perfil || "Sin perfil especificado"}</p></td><td className="p-3">{item.operacion}</td><td className="p-3">{item.ticket || "—"}</td><td className="p-3"><span className={item.aprobaciones ? "text-emerald-700" : "font-semibold text-amber-700"}>{item.aprobaciones ? "Aprobación adjunta" : "Falta aprobación"}</span><p className="text-xs text-slate-500">{item.total_archivos} documentos</p></td><td className="p-3"><button type="button" className={SECONDARY} onClick={() => setSelection(selection === item.id ? null : item.id)}>{selection === item.id ? <ChevronUp size={15}/> : <ChevronDown size={15}/>} {selection === item.id ? "Cerrar" : "Abrir"}</button></td></tr>)}</tbody></table></ScrollX>}
     </Panel>
     {selected && <Panel title={`3. Evidencias del evento #${selected.id} — ${selected.cuenta}`} description="Los soportes se vinculan a este evento, no a otros cambios de la misma cuenta.">
       <EvidenceList items={eventFiles}/>

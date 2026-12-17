@@ -5,8 +5,9 @@ import CargaArchivo from "../../components/ActivosExpuestos/CargaArchivo";
 
 const REGLAS = [
   "Se puede cargar las veces que sea necesario: la tabla no se borra.",
-  "Si un equipo ya existe en la tabla, se omite completo; no se sobrescribe ni se duplica.",
-  "Los equipos nuevos entran con todas sus filas y quedan en el historial de cambios.",
+  "Se compara aplicación por aplicación: si el mismo equipo ya tiene esa aplicación con la misma versión y ruta, la fila se omite; si no, se ingresa. Nada se sobrescribe ni se duplica.",
+  "Así, un equipo que ya existe recibe solo sus aplicaciones nuevas (por ejemplo, otra versión), con el dominio, WAF e IPs que ya tiene en el inventario.",
+  "Cada equipo con aplicaciones nuevas queda en el historial de cambios.",
   "Columnas: Equipo (obligatoria), Dominio, IP WAF, IP Publica, IP principal, Aplicación, Versión, Fabricante, Tipo, Ruta y Comentario. El orden no importa y las demás columnas se ignoran.",
   "Antes de guardar se muestra una vista previa; si algo falla durante la carga, la tabla queda como estaba.",
 ];

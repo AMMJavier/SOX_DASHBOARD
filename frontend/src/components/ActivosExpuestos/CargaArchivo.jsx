@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-react";
 
 import { uploadArchivo } from "../../services/activosExpuestos/activosExpuestosApi";
 import { ErrorBox } from "./ui";
@@ -20,7 +20,7 @@ function Detectado({ r }) {
   );
 }
 
-function ListaEquipos({ title, items, total, tone }) {
+function ListaEquipos({ title, items, total, tone, unidad = "aplicación(es)" }) {
   if (!total) return null;
   return (
     <details className={`rounded-xl border p-3 text-sm ${tone}`}>
@@ -30,7 +30,7 @@ function ListaEquipos({ title, items, total, tone }) {
       <ul className="mt-2 max-h-56 columns-1 gap-6 overflow-y-auto text-xs sm:columns-2 lg:columns-3">
         {items.map((e) => (
           <li key={e.equipo} className="break-inside-avoid py-0.5">
-            <span className="font-semibold">{e.equipo}</span> · {fmt(e.filas)} fila(s)
+            <span className="font-semibold">{e.equipo}</span> · {fmt(e.filas)} {unidad}
           </li>
         ))}
       </ul>
@@ -43,10 +43,10 @@ function Resumen({ r }) {
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
+          ["Aplicaciones nuevas a ingresar", r.filas_insertadas, "text-emerald-700"],
           ["Equipos nuevos", r.equipos_nuevos, "text-emerald-700"],
-          ["Filas a ingresar", r.filas_insertadas, "text-emerald-700"],
-          ["Equipos ya existentes (omitidos)", r.equipos_omitidos, "text-amber-700"],
-          ["Filas omitidas", r.filas_omitidas, "text-amber-700"],
+          ["Equipos existentes con aplicaciones nuevas", r.equipos_ampliados, "text-emerald-700"],
+          ["Aplicaciones que ya existen (omitidas)", r.filas_omitidas, "text-amber-700"],
         ].map(([label, value, color]) => (
           <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p className="text-xs text-slate-500">{label}</p>
@@ -55,16 +55,35 @@ function Resumen({ r }) {
         ))}
       </div>
       <Detectado r={r} />
+      {r.filas_repetidas > 0 && (
+        <p className="text-xs text-slate-600">
+          {fmt(r.filas_repetidas)} fila(s) repetidas dentro del archivo (mismo equipo, aplicación, versión y ruta) se ingresan una sola vez.
+        </p>
+      )}
+      {r.equipos_red_distinta > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+          <p>
+            {fmt(r.equipos_red_distinta)} equipo(s) ya existentes traen en el archivo otro dominio, IP WAF o IP. Sus aplicaciones nuevas
+            se ingresan con los datos de red que el equipo ya tiene; si los del archivo son los correctos, edítalos con el lápiz en Inventario.
+          </p>
+        </div>
+      )}
       <ListaEquipos title="Equipos nuevos" items={r.lista_nuevos} total={r.equipos_nuevos} tone="border-emerald-200 bg-emerald-50 text-emerald-900" />
-      <ListaEquipos title="Equipos omitidos porque ya existen" items={r.lista_omitidos} total={r.equipos_omitidos} tone="border-amber-200 bg-amber-50 text-amber-900" />
+      <ListaEquipos title="Equipos existentes con aplicaciones nuevas" items={r.lista_ampliados ?? []} total={r.equipos_ampliados}
+        unidad="aplicación(es) nueva(s)" tone="border-emerald-200 bg-emerald-50 text-emerald-900" />
+      <ListaEquipos title="Equipos con datos de red distintos en el archivo" items={r.lista_red_distinta ?? []} total={r.equipos_red_distinta}
+        unidad="aplicación(es) nueva(s)" tone="border-amber-200 bg-amber-50 text-amber-900" />
+      <ListaEquipos title="Aplicaciones omitidas porque ya existen, por equipo" items={r.lista_omitidos} total={r.lista_omitidos?.length ?? 0}
+        unidad="aplicación(es) omitida(s)" tone="border-slate-200 bg-slate-50 text-slate-700" />
     </div>
   );
 }
 
 /**
  * Carga de .xlsx o .csv en aplicaciones_expuestas_activos (se puede repetir n veces).
- * 1) Al elegir el archivo se simula la carga y se muestra qué equipos entran y cuáles se omiten.
- * 2) Con "Confirmar carga" se ingresan solo los equipos nuevos.
+ * 1) Al elegir el archivo se simula la carga y se muestra qué aplicaciones entran y cuáles ya existen.
+ * 2) Con "Confirmar carga" se ingresan solo las aplicaciones nuevas (equipo + aplicación + versión + ruta).
  */
 export default function CargaArchivo({ onLoaded }) {
   const inputRef = useRef(null);
@@ -154,8 +173,8 @@ export default function CargaArchivo({ onLoaded }) {
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
               <Upload size={16} />
               {busy === "cargar" ? "Cargando…" : preview.filas_insertadas
-                ? `Confirmar carga de ${fmt(preview.equipos_nuevos)} equipo(s)`
-                : "No hay equipos nuevos"}
+                ? `Confirmar carga de ${fmt(preview.filas_insertadas)} aplicación(es)`
+                : "No hay aplicaciones nuevas"}
             </button>
           </div>
         </div>
@@ -165,7 +184,7 @@ export default function CargaArchivo({ onLoaded }) {
         <div className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
           <p className="flex items-center gap-2 font-bold text-emerald-700">
             <CheckCircle2 size={19} />
-            {result.archivo}: {fmt(result.equipos_nuevos)} equipo(s) nuevos y {fmt(result.filas_insertadas)} fila(s) ingresadas.
+            {result.archivo}: {fmt(result.filas_insertadas)} aplicación(es) ingresadas ({fmt(result.equipos_nuevos)} equipo(s) nuevos, {fmt(result.equipos_ampliados)} existentes con aplicaciones nuevas).
           </p>
           <Resumen r={result} />
         </div>
