@@ -37,6 +37,8 @@ const FIELDS = [
   ["dispositivo", "Hostname"],
   ["estado", "Estado"],
   ["soporte_fabricante", "Soporte Fabricante"],
+  ["soporte_extendido", "Soporte Extendido"],
+  ["fecha_soporte_extendido", "Fecha Soporte Extendido"],
   ["criticidad", "Criticidad"],
   ["infraestructura", "Infraestructura"],
   ["ip", "IP"],
@@ -261,6 +263,9 @@ export default function Inventory() {
     setDraft({
       ...selected,
       eos: selected.eos ? String(selected.eos).slice(0, 10) : "",
+      soporte_extendido: selected.soporte_extendido === "SI" ? "SI" : "NO",
+      fecha_soporte_extendido: selected.fecha_soporte_extendido
+        ? String(selected.fecha_soporte_extendido).slice(0, 10) : "",
     });
     setEditing(true);
     setEditError("");
@@ -269,11 +274,16 @@ export default function Inventory() {
 
   const saveDevice = async () => {
     if (!selected || !canEdit || saving) return;
+    // Soporte Extendido SI exige la fecha (p. ej. al pasar de NO a SI).
+    if (draft?.soporte_extendido === "SI" && isBlankMarker(draft?.fecha_soporte_extendido)) {
+      setEditError("Con Soporte Extendido SI debes ingresar la Fecha Soporte Extendido.");
+      return;
+    }
     const changes = {};
     for (const [key] of FIELDS) {
       if (key === "id") continue;
       const next = String(draft?.[key] ?? "").trim();
-      const previous = key === "eos"
+      const previous = key === "eos" || key === "fecha_soporte_extendido"
         ? String(selected[key] ?? "").slice(0, 10)
         : String(selected[key] ?? "").trim();
       // EOS vacío = "EOS sin definir" (2099-12-31): así se deshace una fecha puesta por error.
@@ -286,6 +296,8 @@ export default function Inventory() {
         if (!isBlankMarker(previous)) changes.comentario = "";
         continue;
       }
+      // Con Soporte Extendido NO la fecha no se envía: el backend la deja vacía.
+      if (key === "fecha_soporte_extendido" && draft?.soporte_extendido !== "SI") continue;
       // Los demás campos vacíos o "-" no reemplazan valores existentes.
       if (isBlankMarker(next)) continue;
       if (next !== previous) changes[key] = next;
@@ -723,6 +735,37 @@ export default function Inventory() {
                         value={draft?.[key] ?? ""}
                         onChange={(e) => setDraft((current) => ({ ...current, [key]: e.target.value }))}
                         className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500" />
+                    ) : key === "soporte_extendido" ? (
+                      <select id={`asset-edit-${key}`} disabled={saving}
+                        value={draft?.soporte_extendido ?? "NO"}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          // Con NO la fecha se limpia y la casilla queda bloqueada.
+                          setDraft((current) => ({
+                            ...current,
+                            soporte_extendido: value,
+                            fecha_soporte_extendido: value === "SI" ? current.fecha_soporte_extendido : "",
+                          }));
+                          setEditError("");
+                        }}
+                        className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500">
+                        <option value="NO">NO</option>
+                        <option value="SI">SI</option>
+                      </select>
+                    ) : key === "fecha_soporte_extendido" ? (
+                      <>
+                        <input id={`asset-edit-${key}`} type="date"
+                          disabled={saving || draft?.soporte_extendido !== "SI"}
+                          required={draft?.soporte_extendido === "SI"}
+                          value={draft?.fecha_soporte_extendido ?? ""}
+                          onChange={(e) => setDraft((current) => ({ ...current, fecha_soporte_extendido: e.target.value }))}
+                          className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400" />
+                        <p className="mt-1 text-xs text-slate-500">
+                          {draft?.soporte_extendido === "SI"
+                            ? "Obligatoria con Soporte Extendido SI."
+                            : "Se habilita cuando Soporte Extendido es SI."}
+                        </p>
+                      </>
                     ) : (
                       <>
                         <input id={`asset-edit-${key}`} type={key === "eos" ? "date" : "text"}

@@ -232,6 +232,9 @@ def sync_active_campaign():
                 f"Error ejecutando sincronización: {str(e)}"
             )
 
+        # PROVISIONAL: reasignación de gerente solo para esta campaña (manager_override.py).
+        from services.sox.control_7 import manager_override
+        manager_override.apply(cursor)
 
         connection.commit()
 
@@ -248,6 +251,12 @@ def sync_active_campaign():
         else:
             print("[SOX CONTACTOS] Sincronización LDAP OMITIDA: sincronizar_contactos_ldap=false en correos.json", flush=True)
             contactos = {"omitido": True}
+
+        # PROVISIONAL: VPN internas del mismo gerente (después de los contactos, que traen a Adolfo).
+        try:
+            manager_override.apply_internas()
+        except Exception as exc:
+            print(f"[SOX C7 REASIGNACION INTERNAS] Error: {type(exc).__name__}: {exc}", flush=True)
 
         return {
 

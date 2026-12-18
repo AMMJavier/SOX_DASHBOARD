@@ -68,6 +68,7 @@ esperadas = {
     ("GET", "/activos-expuestos/historial/detalle"),
     ("GET", "/activos-expuestos/cves"),
     ("POST", "/activos-expuestos/cves"),
+    ("POST", "/activos-expuestos/cves/autocompletar"),
     ("GET", "/activos-expuestos/cves/{cve_id}"),
     ("PATCH", "/activos-expuestos/cves/{cve_id}"),
     ("POST", "/activos-expuestos/cves/{cve_id}/estado"),
@@ -321,11 +322,46 @@ try:
     r = cves_routes.revisar_correlacion(cve_id=fila["id"], data={"correlacion_estado": "CONFIRMADA", "aplicabilidad": "APLICABLE", "motivo": "prueba-script"}, db=tdb, current=user)
     (ok if r["item"]["correlacion_estado"] == "CONFIRMADA" else falla)("revisar correlación")
     d = cves_routes.detalle(cve_id=fila["id"], db=tdb)
-    (ok if len(d["auditoria"]) >= 5 else falla)(f"auditoría del CVE de prueba -> {len(d['auditoria'])} eventos")
+    eventos = sorted(a["evento"] for a in d["auditoria"])
+    esperados = sorted(["IMPORTACION", "EDICION", "ESTADO_MANUAL", "CORRELACION"])
+    (ok if all(e in eventos for e in esperados) else falla)(
+        f"auditoría del CVE de prueba -> {len(eventos)} eventos ({', '.join(eventos)})")
     (ok if all("equipo_inventario" in a for a in d["activos"]) else falla)("detalle: activos con equipo del inventario (por nombre o IP)")
+    esperado = cves_routes._formato_id(cves_routes._ultimo_id(tdb) + 1)
     r = cves_routes.crear(data={"cve_codigo": "CVE-2099-99002", "servicio_afectado": "Servicio de prueba 3",
-                                "criticidad": "Crítica", "cvss": "9.1", "id_origen": "ZZ-VERIF-3"}, db=tdb, current=user)
-    (ok if r["item"]["estado"] == "PENDIENTE" and r["item"]["id_origen"] == "ZZ-VERIF-3" else falla)("POST /cves -> alta manual")
+                                "criticidad": "Crítica", "cvss": "9.1", "fuente_url": "https://example.org/aviso",
+                                "autocompletado": {"origen": {"producto_validado": "página"}}}, db=tdb, current=user)
+    (ok if r["item"]["estado"] == "PENDIENTE" and r["item"]["id_origen"] == esperado else falla)(
+        f"POST /cves -> alta manual con ID automático {r['item']['id_origen']} (esperado {esperado})")
+    d = cves_routes.detalle(cve_id=r["item"]["id"], db=tdb)
+    (ok if [f["url"] for f in d.get("fuentes", [])] == ["https://example.org/aviso"] else falla)("alta manual guarda la URL como fuente")
+    r = cves_routes.crear(data={"cve_codigo": "CVE-2099-99003", "servicio_afectado": "Servicio de prueba PHP",
+                                "producto_validado": "PHP", "trama_version_afectada": "PHP 8.2.0–8.2.34"}, db=tdb, current=user)
+    c = r["correlacion"]
+    d = cves_routes.detalle(cve_id=r["item"]["id"], db=tdb)
+    auto_act = [a for a in d["activos"] if a["fuente_deteccion"] == "Inventario (automático)"]
+    (ok if len(auto_act) == c["equipos"] and r["item"]["activos"] == c["equipos"] else falla)(
+        f"alta con producto PHP -> correlacionado con {c['equipos']} equipo(s) del inventario "
+        f"({c['en_rango']} en rango, {c['por_validar']} por validar)")
+    # Al revés: un equipo nuevo en el inventario con PHP 8.2.10 se vincula solo al CVE de PHP.
+    php_id = r["item"]["id"]
+    def _auto(equipo):
+        return [a for a in cves_routes.detalle(cve_id=php_id, db=tdb)["activos"]
+                if a["equipo"] == equipo and a["fuente_deteccion"] == "Inventario (automático)"]
+    fila_php = inventario.crear(data={"equipo": "ZZ-VERIF-PHP", "aplicacion": "php", "version": "8.2.10"},
+                                db=tdb, current=user)
+    (ok if [a["confianza"] for a in _auto("ZZ-VERIF-PHP")] == ["EN_RANGO"] else falla)(
+        "alta en el inventario se correlaciona sola con el CVE -> " + ", ".join(
+            f"{k}: {(fila_php.get('correlacion') or {}).get(k)}" for k in ("cves", "nuevos", "en_rango", "por_validar", "error")
+            if k in (fila_php.get("correlacion") or {})))
+    inventario.actualizar(fila_id=fila_php["item"]["id"], data={"version": "8.2.99"}, db=tdb, current=user)
+    (ok if [a["confianza"] for a in _auto("ZZ-VERIF-PHP")] == ["POR_VALIDAR"] else falla)("edición de versión recalcula (pasa a Por validar)")
+    inventario.eliminar(fila_id=fila_php["item"]["id"], db=tdb, current=user)
+    (ok if not _auto("ZZ-VERIF-PHP") else falla)("eliminar la aplicación retira el vínculo automático")
+    previo = cves_routes._ultimo_id(tdb)
+    r = cves_routes.crear(data={"nombre_alerta": "Prueba 4", "servicio_afectado": "Servicio 4"}, db=tdb, current=user)
+    (ok if cves_routes._numero_id(r["item"]["id_origen"]) == previo + 1 else falla)(
+        f"el siguiente alta toma el ID siguiente -> {r['item']['id_origen']} (el último era {cves_routes._formato_id(previo)})")
     tdb.close()
 except Exception as exc:  # noqa: BLE001
     falla(f"escrituras de prueba: {exc!r}")

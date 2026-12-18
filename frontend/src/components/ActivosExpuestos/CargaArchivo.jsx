@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-
 
 import { uploadArchivo } from "../../services/activosExpuestos/activosExpuestosApi";
 import { ErrorBox } from "./ui";
+import { textoCorrelacion } from "./correlacionTexto";
 
 const fmt = (n) => Number(n ?? 0).toLocaleString("es-EC");
 
@@ -186,6 +187,9 @@ export default function CargaArchivo({ onLoaded }) {
             <CheckCircle2 size={19} />
             {result.archivo}: {fmt(result.filas_insertadas)} aplicación(es) ingresadas ({fmt(result.equipos_nuevos)} equipo(s) nuevos, {fmt(result.equipos_ampliados)} existentes con aplicaciones nuevas).
           </p>
+          {result.correlacion && (
+            <p className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">{textoCorrelacion(result.correlacion)}</p>
+          )}
           <Resumen r={result} />
         </div>
       )}

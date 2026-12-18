@@ -26,7 +26,8 @@ CAMPOS_VACIABLES = {"comentario"}
 SELECT_COLUMNS = """
     id, especialidad, plataforma, tipo, dispositivo, estado, soporte_fabricante, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
-    so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario, region
+    so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario, region,
+    soporte_extendido, fecha_soporte_extendido
 """
 
 
@@ -320,6 +321,10 @@ def update_inventory_device(
             altered["soporte_fabricante"] = soporte
         else:
             altered.pop("soporte_fabricante", None)
+
+        # Soporte extendido NO: se borra la fecha de soporte extendido.
+        if normalized.get("soporte_extendido") == "NO" and before.get("fecha_soporte_extendido") is not None:
+            altered["fecha_soporte_extendido"] = None
 
         # Impedir que al editar fabricante/serial se cree otra identidad igual.
         if altered and ("serial" in altered or "fabricante" in altered):

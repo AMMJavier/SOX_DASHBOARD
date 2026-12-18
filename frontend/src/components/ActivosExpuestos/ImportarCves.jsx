@@ -3,6 +3,7 @@ import { AlertTriangle, FileSpreadsheet, Upload, X } from "lucide-react";
 
 import { importarCves } from "../../services/activosExpuestos/activosExpuestosApi";
 import { ESTADOS_CVE } from "./cveEstados";
+import { textoCorrelacion } from "./correlacionTexto";
 
 function EstadoTexto({ estado }) {
   const x = ESTADOS_CVE[estado];
@@ -97,6 +98,11 @@ export default function ImportarCves({ onClose, onImported }) {
                 <div key={l} className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{l}</p><p className="text-2xl font-bold text-slate-900">{v}</p></div>
               ))}
             </div>
+            {result?.correlacion && (
+              <p className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-xs text-violet-900">
+                Cruce con el inventario: {textoCorrelacion(result.correlacion)}
+              </p>
+            )}
             {r.advertencias.length > 0 && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 <p className="mb-1 flex items-center gap-1 font-semibold"><AlertTriangle size={14} /> Para revisión ({r.advertencias.length})</p>

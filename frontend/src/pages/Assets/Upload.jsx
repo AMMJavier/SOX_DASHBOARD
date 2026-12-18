@@ -48,6 +48,8 @@ const COLUMNS = [
   "comentario",
   // Al final para no correr las columnas al pegar desde Excel.
   "region",
+  "soporte_extendido",
+  "fecha_soporte_extendido",
 ];
 
 const LABELS = {
@@ -75,7 +77,13 @@ const LABELS = {
   eos: "EOS",
   comentario: "Comentario",
   region: "Región",
+  soporte_extendido: "Soporte Extendido (SI/NO)",
+  fecha_soporte_extendido: "Fecha Soporte Extendido",
 };
+
+// La fecha de soporte extendido solo se llena cuando Soporte Extendido es SI.
+const soporteExtendidoSi = (row) =>
+  ["SI", "SÍ", "S"].includes(String(row.soporte_extendido ?? "").trim().toUpperCase());
 
 const createEmptyRow = () =>
   Object.fromEntries(COLUMNS.map((column) => [column, ""]));
@@ -199,7 +207,13 @@ export default function AssetsUpload() {
     setRows((current) =>
       current.map((row, index) =>
         index === rowIndex
-          ? { ...row, [column]: value }
+          ? {
+              ...row,
+              [column]: value,
+              // Si Soporte Extendido deja de ser SI, la fecha se limpia (queda bloqueada).
+              ...(column === "soporte_extendido" && !soporteExtendidoSi({ soporte_extendido: value })
+                ? { fecha_soporte_extendido: "" } : {}),
+            }
           : row
       )
     );
@@ -712,7 +726,7 @@ export default function AssetsUpload() {
                     {COLUMNS.map((column, columnIndex) => (
                       <td key={column} className="px-2 py-2">
                         <input
-                          type={column === "eos" ? "date" : "text"}
+                          type={column === "eos" || column === "fecha_soporte_extendido" ? "date" : "text"}
                           value={row[column]}
                           onPaste={(event) => handlePasteCells(event, rowIndex, columnIndex)}
                           onChange={(event) =>
@@ -722,9 +736,11 @@ export default function AssetsUpload() {
                               event.target.value
                             )
                           }
-                          disabled={loading}
+                          disabled={loading || (column === "fecha_soporte_extendido" && !soporteExtendidoSi(row))}
+                          title={column === "fecha_soporte_extendido" && !soporteExtendidoSi(row)
+                            ? "Se habilita cuando Soporte Extendido es SI" : undefined}
                           placeholder={LABELS[column]}
-                          className="w-full min-w-[160px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                          className="w-full min-w-[160px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:bg-slate-100"
                         />
                       </td>
                     ))}

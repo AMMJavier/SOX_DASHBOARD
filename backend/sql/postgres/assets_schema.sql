@@ -50,6 +50,11 @@ ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte_fabricante 
 -- Bases creadas antes de la columna region (ver assets_region.sql).
 ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS region VARCHAR(50);
 
+-- Soporte extendido SI/NO y su fecha (ver assets_soporte_extendido.sql, que
+-- además crea las restricciones SI/NO y "SI exige fecha").
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte_extendido VARCHAR(2) NOT NULL DEFAULT 'NO';
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS fecha_soporte_extendido DATE;
+
 -- Búsqueda de identidad (fabricante + serial) usada en cargas y ediciones.
 CREATE INDEX IF NOT EXISTS ix_inv_disp_identidad
     ON inventario_dispositivos (UPPER(TRIM(fabricante)), UPPER(TRIM(serial)));

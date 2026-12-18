@@ -185,4 +185,8 @@ async def load_internal(reemplazar: bool = Query(False), db: Session = Depends(g
     # "Reemplazar carga" borra la carga de la campaña: solo para desarrolladores.
     if reemplazar and current.rol != "desarrollador":
         raise HTTPException(status_code=403, detail="Reemplazar carga solo está disponible para desarrolladores")
-    return await run_in_threadpool(service.load_from_ldap, db, None, reemplazar)
+    result = await run_in_threadpool(service.load_from_ldap, db, None, reemplazar)
+    # PROVISIONAL: la recarga devuelve las cuentas a su gerente de AD; se reaplica la reasignación.
+    from services.sox.control_7 import manager_override
+    await run_in_threadpool(manager_override.apply_internas)
+    return result

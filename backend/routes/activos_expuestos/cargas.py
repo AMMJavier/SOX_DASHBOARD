@@ -9,6 +9,8 @@ from models import Usuario
 from services.activos_expuestos.archivo_reader import TABLE_COLUMNS, ArchivoError, leer_archivo
 from services.activos_expuestos.repository import TABLE, equipo_key, log_events, rows
 
+from services.activos_expuestos.correlacion import correlacionar_seguro
+
 from .common import db_error
 
 router = APIRouter()
@@ -119,6 +121,10 @@ async def cargar_archivo(
             "usuario": current.username, "operacion": "CARGA", "origen": file.filename,
             "equipo": nombre, "campo": "carga_archivo", "valor_nuevo": texto,
         } for nombre, texto in eventos))
+        # Los equipos nuevos o con aplicaciones nuevas se cruzan con los CVEs registrados.
+        cambiados = [n for n, _ in nuevos.values()] + [n for n, _ in ampliados.values()]
+        c = correlacionar_seguro(db, current.username, f"Carga de {file.filename}", equipos=cambiados)
+        resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "error") if k in c}
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

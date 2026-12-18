@@ -207,28 +207,28 @@ def leer_excel_cves(filename: str, content: bytes) -> dict:
     registros, advertencias, ids = [], [], set()
     for n, (p, c) in enumerate(zip(portal, correlacion), start=1):
         id_origen = c.get("id_origen")
-        if not id_origen:
-            advertencias.append(f"Fila {n}: sin ID ORIGEN, se omite")
-            continue
-        if id_origen in ids:
+        if id_origen and id_origen in ids:
             advertencias.append(f"Fila {n}: ID ORIGEN {id_origen} repetido en el archivo, se omite")
             continue
-        ids.add(id_origen)
-        f = fuente.get(id_origen, {})
+        if id_origen:
+            ids.add(id_origen)
+        # Sin ID: al importar se le asigna el siguiente ID automático (CVE-001, CVE-002...).
+        etiqueta = id_origen or f"Fila {n}"
+        f = fuente.get(id_origen, {}) if id_origen else {}
         alerta = p.get("cve") or f.get("cve_alerta")
         codigo = (alerta or "").strip().upper()
         codigo = codigo if CVE_RE.match(codigo) else None
         if f and (f.get("cve_alerta") or "").strip().upper() != (alerta or "").strip().upper():
-            advertencias.append(f"{id_origen}: el CVE de «Fuente original» ({f.get('cve_alerta')}) no coincide con «CVEs Portal» ({alerta})")
+            advertencias.append(f"{etiqueta}: el CVE de «Fuente original» ({f.get('cve_alerta')}) no coincide con «CVEs Portal» ({alerta})")
         if not codigo:
-            advertencias.append(f"{id_origen}: «{alerta}» no es un CVE; queda como alerta sin CVE (por validar)")
+            advertencias.append(f"{etiqueta}: «{alerta}» no es un CVE; queda como alerta sin CVE (por validar)")
         servicio = p.get("servicio_afectado") or f.get("activo_o_servicio_afectado")
         if not servicio:
-            advertencias.append(f"{id_origen}: sin servicio afectado, se omite")
+            advertencias.append(f"{etiqueta}: sin servicio afectado, se omite")
             continue
         url = c.get("fuente_publica")
         registro = {
-            "id_origen": id_origen[:80],
+            "id_origen": id_origen[:80] if id_origen else None,
             "cve_codigo": codigo,
             "nombre_alerta": alerta,
             "producto_componente": f.get("producto_o_componente"),
@@ -270,7 +270,7 @@ def leer_excel_cves(filename: str, content: bytes) -> dict:
     repetidos = {}
     for r in registros:
         if r["cve_codigo"]:
-            repetidos.setdefault(r["cve_codigo"], []).append(r["id_origen"])
+            repetidos.setdefault(r["cve_codigo"], []).append(r["id_origen"] or "sin ID")
     for cve, filas in sorted(repetidos.items()):
         if len(filas) > 1:
             advertencias.append(f"{cve} aparece en {len(filas)} filas ({', '.join(filas)}): se conservan separadas para revisión")

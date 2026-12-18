@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Eye, FileSpreadsheet, Plus, RefreshCw } from "lucide-react";
+import { Eye, FileSpreadsheet, GitCompareArrows, Plus, RefreshCw } from "lucide-react";
 
+import CorrelacionarCves from "../../components/ActivosExpuestos/CorrelacionarCves";
 import CveDrawer from "../../components/ActivosExpuestos/CveDrawer";
 import ImportarCves from "../../components/ActivosExpuestos/ImportarCves";
 import NuevoCve from "../../components/ActivosExpuestos/NuevoCve";
@@ -15,7 +16,7 @@ import ScrollX from "../../components/common/ScrollX";
 const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "producto"];
 const PAGE_SIZE = 25;
 const COLUMNS = [
-  "CVE", "Servicio afectado", "Trama de versión afectada", "Versiones afectadas", "Versión corregida",
+  "ID", "CVE", "Servicio afectado", "Trama de versión afectada", "Versiones afectadas", "Versión corregida",
   "Acción preventiva", "Remediación definitiva", "Estado", "Observación",
 ];
 
@@ -35,6 +36,8 @@ export default function Cves() {
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [correlacionando, setCorrelacionando] = useState(false);
+  const [correlacion, setCorrelacion] = useState(null); // resumen de la última alta manual
   // El detalle abierto va en la URL (?detalle=ID) para que «Regresar al CVE» desde el inventario vuelva aquí.
   const selected = Number(searchParams.get("detalle")) || null;
   const setSelected = (id) => setSearchParams((current) => {
@@ -102,6 +105,11 @@ export default function Cves() {
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <FileSpreadsheet size={17} /> Importar Excel
           </button>
+          <button type="button" onClick={() => setCorrelacionando(true)}
+            title="Cruza todos los CVEs con todo el inventario (primero muestra una vista previa)"
+            className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700 hover:bg-violet-50">
+            <GitCompareArrows size={17} /> Correlacionar con el inventario
+          </button>
           <button type="button" onClick={load} disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
             <RefreshCw size={17} className={loading ? "animate-spin" : ""} /> Actualizar
@@ -150,26 +158,41 @@ export default function Cves() {
       <p className="text-sm text-slate-500">{data ? `${data.total} registro(s)` : ""}</p>
 
       {/* Alto limitado a la pantalla: la barra horizontal queda siempre a la vista, no al final de la página. */}
+      {correlacion && (
+        <div role="status" className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-sm ${
+          correlacion.equipos ? "border-violet-200 bg-violet-50 text-violet-900" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+          <p>
+            {correlacion.equipos
+              ? <>{correlacion.id_origen}: se correlacionó con <b>{correlacion.equipos} equipo(s)</b> del inventario que tienen {correlacion.producto}
+                  {" "}({correlacion.en_rango} en el rango afectado, {correlacion.por_validar} por validar).</>
+              : <>{correlacion.id_origen}: {correlacion.aviso}</>}
+          </p>
+          <button type="button" onClick={() => setCorrelacion(null)} className="shrink-0 text-xs font-semibold underline">Cerrar</button>
+        </div>
+      )}
       <ScrollX className="overflow-clip rounded-2xl border border-slate-200 bg-white">
         <table className="min-w-full text-sm">
           <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
             <tr>
               {COLUMNS.map((c) => <th key={c} className="whitespace-nowrap px-4 py-3 font-bold">{c}</th>)}
-              <th className="px-4 py-3" />
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {loading && <tr><td colSpan={COLUMNS.length + 1} className="px-4 py-10 text-center text-slate-400">Cargando…</td></tr>}
+            {loading && <tr><td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-slate-400">Cargando…</td></tr>}
             {!loading && data?.items?.length === 0 && (
-              <tr><td colSpan={COLUMNS.length + 1} className="px-4 py-10 text-center text-slate-400">
+              <tr><td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-slate-400">
                 {hasFilters ? "Ningún CVE coincide con los filtros." : "Aún no hay CVEs. Usa «Importar Excel» para cargar el seguimiento."}
               </td></tr>
             )}
             {!loading && data?.items?.map((r) => (
               <tr key={r.id} className="align-top hover:bg-rose-50/40">
+                <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-600">{r.id_origen}</td>
                 <td className="px-4 py-3">
                   <p className="whitespace-nowrap font-bold text-slate-900">{r.cve_codigo ?? r.nombre_alerta}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{r.id_origen}</p>
+                  <button type="button" onClick={() => setSelected(r.id)}
+                    className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100">
+                    <Eye size={12} /> Ver detalle
+                  </button>
                   <div className="mt-1"><CriticidadBadge value={r.criticidad} cvss={r.cvss} /></div>
                 </td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.servicio_afectado} /></td>
@@ -190,12 +213,6 @@ export default function Cves() {
                   <Corto value={r.observacion} lines="line-clamp-2" width="min-w-56 max-w-80" />
                   {r.activos > 0 && <p className="mt-1 text-[11px] text-slate-500">{r.activos} activo(s) relacionados</p>}
                 </td>
-                <td className="px-4 py-3">
-                  <button type="button" onClick={() => setSelected(r.id)}
-                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100">
-                    <Eye size={14} /> Ver detalle
-                  </button>
-                </td>
               </tr>
             ))}
           </tbody>
@@ -205,10 +222,11 @@ export default function Cves() {
 
       {selected && <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged} />}
       {importing && <ImportarCves onClose={() => setImporting(false)} onImported={load} />}
+      {correlacionando && <CorrelacionarCves onClose={() => setCorrelacionando(false)} onDone={load} />}
       {creating && (
         <NuevoCve
           onClose={() => setCreating(false)}
-          onCreated={(item) => { setCreating(false); load(); setSelected(item.id); }}
+          onCreated={(item, corr) => { setCreating(false); setCorrelacion(corr ? { ...corr, id_origen: item.id_origen } : null); load(); setSelected(item.id); }}
         />
       )}
     </div>

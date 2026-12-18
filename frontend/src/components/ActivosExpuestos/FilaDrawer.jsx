@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 
 import { createFila, deleteFila, updateFila } from "../../services/activosExpuestos/activosExpuestosApi";
+import { textoCorrelacion } from "./correlacionTexto";
 
 // Campos de public.aplicaciones_expuestas_activos, en el orden del Excel.
 export const FIELDS = [
@@ -67,8 +68,8 @@ export default function FilaDrawer({ fila, creating = false, plantilla, onClose,
         const values = Object.fromEntries(
           Object.entries(draft).map(([k, v]) => [k, String(v ?? "").trim()]).filter(([, v]) => v),
         );
-        const { item } = await createFila(values);
-        onSaved(item, "Registro agregado. Queda en el historial de cambios.");
+        const { item, correlacion } = await createFila(values);
+        onSaved(item, `Registro agregado. Queda en el historial de cambios. ${textoCorrelacion(correlacion)}`.trim());
         return;
       }
       const changes = {};
@@ -83,7 +84,7 @@ export default function FilaDrawer({ fila, creating = false, plantilla, onClose,
       }
       const result = await updateFila(fila.id, changes);
       setEditing(false);
-      setNotice("Cambios guardados. Quedan en el historial de cambios.");
+      setNotice(`Cambios guardados. Quedan en el historial de cambios. ${textoCorrelacion(result.correlacion)}`.trim());
       onSaved(result.item);
     } catch (err) {
       setError(err.message || "No se pudo guardar.");
@@ -97,8 +98,8 @@ export default function FilaDrawer({ fila, creating = false, plantilla, onClose,
     setDeleting(true);
     setError("");
     try {
-      await deleteFila(fila.id);
-      onDeleted(fila);
+      const r = await deleteFila(fila.id);
+      onDeleted(fila, r?.correlacion);
     } catch (err) {
       setError(err.message || "No se pudo eliminar.");
       setConfirmDelete(false);

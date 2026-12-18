@@ -9,6 +9,7 @@ import FilaDrawer from "../../components/ActivosExpuestos/FilaDrawer";
 import { Badge, ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
 import Pagination from "../../components/common/Pagination";
 import { getInventario, getInventarioEquipos } from "../../services/activosExpuestos/activosExpuestosApi";
+import { textoCorrelacion } from "../../components/ActivosExpuestos/correlacionTexto";
 
 // Subtabla de un equipo: solo los datos de cada aplicación (los de red están en el encabezado).
 const APP_COLUMNS = ["aplicacion", "version", "fabricante", "tipo", "ruta", "comentario"];
@@ -352,9 +353,10 @@ export default function Inventario() {
             load();
             loadInfo();
           }}
-          onDeleted={(f) => {
+          onDeleted={(f, corr) => {
             setSelected(null);
-            setNotice(`Registro de ${f.equipo} (${f.aplicacion || "sin aplicación"}) eliminado. Queda en el historial de cambios.`);
+            setNotice(`Registro de ${f.equipo} (${f.aplicacion || "sin aplicación"}) eliminado. Queda en el historial de cambios. ${
+              corr && (corr.retirados || corr.error) ? textoCorrelacion(corr) : ""}`.trim());
             load();
             loadInfo();
           }}
@@ -380,7 +382,8 @@ export default function Inventario() {
           onSaved={(r) => {
             setEditEquipo(null);
             setNotice(r.actualizado
-              ? `Equipo ${r.equipo} actualizado en ${fmt(r.registros)} filas (${r.campos.join(", ")}). Queda en el historial de cambios.`
+              ? `Equipo ${r.equipo} actualizado en ${fmt(r.registros)} filas (${r.campos.join(", ")}). Queda en el historial de cambios. ${
+                r.correlacion ? textoCorrelacion(r.correlacion) : ""}`.trim()
               : "No se detectaron cambios.");
             load();
           }}

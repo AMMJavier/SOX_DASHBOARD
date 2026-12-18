@@ -15,6 +15,8 @@ export const INVENTORY_COLUMNS = [
   ["dispositivo", "Hostname", 30],
   ["estado", "Estado", 12],
   ["soporte_fabricante", "Soporte Fabricante", 18],
+  ["soporte_extendido", "Soporte Extendido", 12],
+  ["fecha_soporte_extendido", "Fecha Soporte Extendido", 14],
   ["criticidad", "Criticidad", 12],
   ["infraestructura", "Infraestructura", 16],
   ["ip", "IP", 16],
@@ -60,6 +62,7 @@ function formatEos(value) {
 function cell(item, key, excel) {
   if (key === "id") return Number(item.id);
   if (key === "eos") return formatEos(item.eos);
+  if (key === "fecha_soporte_extendido") return formatEos(item.fecha_soporte_extendido);
   return excel ? safeExcel(item[key]) : printable(item[key]);
 }
 

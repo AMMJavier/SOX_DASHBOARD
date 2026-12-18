@@ -99,6 +99,11 @@ export const getCves = (filters = {}) => request(`/cves${buildQuery(filters)}`);
 /** POST /activos-expuestos/cves — alta manual de un CVE (código o alerta y servicio afectado obligatorios). */
 export const createCve = (values) => request("/cves", jsonBody("POST", values));
 
+/** POST /activos-expuestos/cves/autocompletar — sugiere producto y versiones desde la URL de la fuente
+ *  (la consulta la hace el backend: NVD, la página y el inventario). No guarda nada. */
+export const autocompletarCve = (url, cveCodigo) =>
+  request("/cves/autocompletar", jsonBody("POST", { url, cve_codigo: cveCodigo || null }));
+
 /** GET /activos-expuestos/cves/{id} — detalle con activos, fuentes y auditoría. */
 export const getCve = (id) => request(`/cves/${id}`);
 
@@ -117,3 +122,8 @@ export function importarCves(file, { simular = false } = {}) {
   form.append("file", file);
   return request(`/cves/importar${buildQuery({ simular: simular ? "true" : "" })}`, { method: "POST", body: form });
 }
+
+/** POST /activos-expuestos/cves/correlacionar — cruza todos los CVEs con todo el inventario.
+ *  guardar=false devuelve la vista previa sin escribir nada. */
+export const correlacionarCves = ({ guardar = false } = {}) =>
+  request(`/cves/correlacionar?simular=${guardar ? "false" : "true"}`, { method: "POST" });

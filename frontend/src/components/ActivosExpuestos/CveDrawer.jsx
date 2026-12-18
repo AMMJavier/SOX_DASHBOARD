@@ -5,6 +5,9 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, X } from "luci
 import { cambiarEstadoCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
+import { textoCorrelacion } from "./correlacionTexto";
+
+const FUENTE_AUTOMATICA = "Inventario (automático)";
 
 // Producto buscado en el inventario: el nombre conocido que aparezca ("PHP 5.4.16 CLI" → "php",
 // "Otras compilaciones de Python 3" → "python"); si no hay, la primera palabra sin versión.
@@ -44,7 +47,7 @@ const SHORT_FIELDS = new Set(["criticidad", "exposicion", "responsable_tecnico",
 const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
 
 const EVENTOS = {
-  IMPORTACION: "Importación", CREACION: "Alta manual", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
+  IMPORTACION: "Importación", CREACION: "Alta manual", CORRELACION_AUTOMATICA: "Correlación con el inventario", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
   CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
 };
 const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
@@ -144,7 +147,7 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
       return;
     }
     const ok = await run("editar", () => updateCve(item.id, changes, item.actualizado_en),
-      () => "Cambios guardados.");
+      (r) => `Cambios guardados. ${r?.correlacion ? textoCorrelacion(r.correlacion) : ""}`.trim());
     if (ok) setEditing(false);
   };
 
@@ -326,9 +329,15 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
                 <p className="text-sm text-slate-500">Sin activos relacionados en el seguimiento.</p>
               ) : (
                 <div className="overflow-x-auto">
+                  {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
+                    <p className="mb-2 text-xs text-slate-500">
+                      Los marcados «Inventario (automático)» se buscaron en el inventario al crear el CVE, por producto y versión.
+                      Confirme la aplicabilidad antes de cerrar el CVE.
+                    </p>
+                  )}
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-500">
-                      <tr><th className="px-2 py-2">Equipo</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Producto detectado</th><th className="px-2 py-2">Versión</th></tr>
+                      <tr><th className="px-2 py-2">Equipo</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Producto detectado</th><th className="px-2 py-2">Versión</th><th className="px-2 py-2">Correlación</th></tr>
                     </thead>
                     <tbody>
                       {data.activos.map((a) => (
@@ -354,6 +363,20 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
                           <td className="px-2 py-1.5 text-slate-600">{show(a.ip)}</td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.producto_detectado)}</td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.version_detectada)}</td>
+                          <td className="px-2 py-1.5">
+                            {a.fuente_deteccion === FUENTE_AUTOMATICA ? (
+                              <>
+                                <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  a.confianza === "EN_RANGO" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
+                                  {a.confianza === "EN_RANGO" ? "En rango afectado" : "Por validar"}
+                                </span>
+                                <span className="block text-[11px] text-slate-500">Inventario (automático)</span>
+                                {a.justificacion && <span className="block max-w-xs text-[11px] text-slate-500">{a.justificacion}</span>}
+                              </>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">{a.fuente_deteccion ? a.fuente_deteccion : "Seguimiento (Excel)"}</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

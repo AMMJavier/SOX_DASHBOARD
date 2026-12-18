@@ -13,6 +13,7 @@ from services.activos_expuestos.repository import (
     COLUMNS, FIELD_LIMITS, TABLE, build_filters, clean_value, equipo_key, log_events, publicaciones, resumen, rows,
 )
 
+from services.activos_expuestos.correlacion import correlacionar_seguro
 from .common import db_error
 
 router = APIRouter()
@@ -174,11 +175,16 @@ def editar_equipo(
             "equipo": equipo, "campo": f,
             "valor_anterior": " / ".join(sorted({r[f] or "" for r in before})) or None, "valor_nuevo": v,
         } for f, v in changes.items()])
+        correlacion = None
+        if {"equipo", "ip_principal"} & set(changes):
+            correlacion = correlacionar_seguro(db, current.username, "Edición del equipo",
+                                               equipos=[before[0]["equipo"], equipo])
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
         raise db_error(exc)
-    return {"actualizado": True, "registros": len(before), "campos": list(changes), "equipo": equipo}
+    return {"actualizado": True, "registros": len(before), "campos": list(changes), "equipo": equipo,
+            "correlacion": correlacion}
 
 
 def _payload(data: Any) -> Dict[str, Optional[str]]:
@@ -223,12 +229,13 @@ def crear(
             "equipo": record["equipo"], "campo": "registro_completo",
             "valor_nuevo": json.dumps({k: v for k, v in record.items() if v is not None}, ensure_ascii=False),
         }])
+        correlacion = correlacionar_seguro(db, current.username, "Alta en el inventario", equipos=[record["equipo"]])
         db.commit()
         created = _fila(db, new_id)
     except SQLAlchemyError as exc:
         db.rollback()
         raise db_error(exc)
-    return {"item": created}
+    return {"item": created, "correlacion": correlacion}
 
 
 @router.patch("/inventario/{fila_id}")
@@ -258,12 +265,16 @@ def actualizar(
             "usuario": current.username, "operacion": "EDICION", "origen": "WEB", "fila_id": fila_id,
             "equipo": equipo, "campo": f, "valor_anterior": before.get(f), "valor_nuevo": v,
         } for f, v in changes.items()])
+        correlacion = None
+        if {"equipo", "aplicacion", "version", "ip_principal"} & set(changes):
+            correlacion = correlacionar_seguro(db, current.username, "Edición en el inventario",
+                                               equipos=[before["equipo"], equipo])
         db.commit()
         updated = _fila(db, fila_id)
     except SQLAlchemyError as exc:
         db.rollback()
         raise db_error(exc)
-    return {"item": updated, "actualizado": True, "campos": list(changes)}
+    return {"item": updated, "actualizado": True, "campos": list(changes), "correlacion": correlacion}
 
 
 @router.delete("/inventario/{fila_id}")
@@ -283,8 +294,9 @@ def eliminar(
             "equipo": before["equipo"], "campo": "registro_completo",
             "valor_anterior": json.dumps({k: v for k, v in before.items() if v is not None}, ensure_ascii=False, default=str),
         }])
+        correlacion = correlacionar_seguro(db, current.username, "Eliminación en el inventario", equipos=[before["equipo"]])
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
         raise db_error(exc)
-    return {"eliminado": True, "id": fila_id}
+    return {"eliminado": True, "id": fila_id, "correlacion": correlacion}

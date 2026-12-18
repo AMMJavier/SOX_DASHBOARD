@@ -25,6 +25,7 @@ TEXT_COLUMNS = {
     "dispositivo": 100,
     "estado": 30,
     "soporte_fabricante": 20,
+    "soporte_extendido": 2,  # SI / NO
     "criticidad": 20,
     "infraestructura": 30,
     "ip": 255,
@@ -48,7 +49,7 @@ TEXT_COLUMNS = {
 
 REQUIRED_COLUMNS = set()  # Sin campos obligatorios temporalmente
 
-ALLOWED_COLUMNS = set(TEXT_COLUMNS) | {"eos"}
+ALLOWED_COLUMNS = set(TEXT_COLUMNS) | {"eos", "fecha_soporte_extendido"}
 
 # Encabezados del Excel exportado desde Inventario (y variantes comunes), sin tildes
 # y en minúscula, para poder volver a subir el archivo descargado tal cual.
@@ -59,6 +60,9 @@ COLUMN_ALIASES = {
     "sistema operativo": "so",
     "version": "version",
     "soporte fabricante": "soporte_fabricante",
+    "soporte extendido": "soporte_extendido",
+    "fecha soporte extendido": "fecha_soporte_extendido",
+    "fecha de soporte extendido": "fecha_soporte_extendido",
 }
 
 
@@ -271,6 +275,10 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
             row = {**{column: None for column in TEXT_COLUMNS}, **row}
             row["eos"] = row.get("eos") or EOS_SIN_DEFINIR
             row["soporte_fabricante"] = soporte_por_eos(row["eos"])
+            # Sin dato, el soporte extendido es NO (y entonces sin fecha).
+            row["soporte_extendido"] = row.get("soporte_extendido") or "NO"
+            if row["soporte_extendido"] == "NO":
+                row["fecha_soporte_extendido"] = None
             columns = list(row.keys())
 
             statement = text(f"""
@@ -320,6 +328,10 @@ def save_inventory_items(db: Session, rows: List[Dict[str, Any]]):
             and str(existing.get("comentario") or "").strip()
         ):
             changes["comentario"] = None
+
+        # Soporte extendido NO: la fecha de soporte extendido se borra.
+        if row.get("soporte_extendido") == "NO" and existing.get("fecha_soporte_extendido") is not None:
+            changes["fecha_soporte_extendido"] = None
 
         if not changes:
             counters["sin_cambios"] += 1
@@ -419,6 +431,30 @@ def soporte_por_eos(eos):
     return "Vigente" if eos >= hoy_ecuador() else "No Vigente"
 
 
+SOPORTE_EXTENDIDO = {"si": "SI", "sí": "SI", "s": "SI", "yes": "SI", "no": "NO", "n": "NO"}
+
+
+def normalize_soporte_extendido(value):
+    """SI o NO (acepta Sí, si, S, No, N...); cualquier otro valor es un error."""
+    key = re.sub(r"\s+", " ", str(value)).strip().casefold()
+    if key not in SOPORTE_EXTENDIDO:
+        raise ValueError(f"Soporte Extendido debe ser SI o NO (llegó '{value}')")
+    return SOPORTE_EXTENDIDO[key]
+
+
+def fecha_soporte_extendido(value):
+    """Fecha de soporte extendido válida (desde 1990) o error."""
+    try:
+        parsed = normalize_eos(value)
+    except (ValueError, TypeError):
+        parsed = None
+    if parsed is None or parsed < EOS_MINIMO or parsed.year > 2100:
+        raise ValueError(
+            f"Fecha Soporte Extendido no válida: '{value}'. Usa por ejemplo 31/12/2027 o 2027-12-31"
+        )
+    return parsed
+
+
 def normalize_estado(value):
     value = re.sub(r"\s+", " ", str(value)).strip()
     return ESTADOS.get(value.casefold(), value.title())
@@ -452,6 +488,10 @@ def validate_row(raw_row):
             cleaned[key] = eos_de_carga(value)
             continue
 
+        if key == "fecha_soporte_extendido":
+            cleaned[key] = fecha_soporte_extendido(value)
+            continue
+
         if not isinstance(value, str):
             value = str(value)
         value = value.strip()
@@ -468,6 +508,8 @@ def validate_row(raw_row):
                 estado_soporte = rest.strip()
         elif key == "soporte_fabricante":
             value = normalize_soporte(value)
+        elif key == "soporte_extendido":
+            value = normalize_soporte_extendido(value)
         elif key in (
             "especialidad", "plataforma", "tipo", "criticidad",
             "infraestructura", "ciudad", "localidad", "region",
@@ -505,7 +547,25 @@ def validate_row(raw_row):
         # Sin EOS nuevo, el soporte se recalcula al guardar con el EOS del equipo.
         cleaned.pop("soporte_fabricante", None)
 
+    validar_soporte_extendido(cleaned)
     return cleaned, ignored
+
+
+def validar_soporte_extendido(cleaned):
+    """Reglas de Soporte Extendido para una fila (CSV, carga manual o edición web).
+
+    - SI  -> la Fecha Soporte Extendido es obligatoria en la misma fila.
+    - NO  -> no admite fecha (al guardar se borra la que tuviera el equipo).
+    - Solo fecha, sin Soporte Extendido -> se entiende SI.
+    """
+    soporte = cleaned.get("soporte_extendido")
+    fecha = cleaned.get("fecha_soporte_extendido")
+    if soporte is None and fecha is not None:
+        cleaned["soporte_extendido"] = soporte = "SI"
+    if soporte == "SI" and fecha is None:
+        raise ValueError("Con Soporte Extendido SI la Fecha Soporte Extendido es obligatoria")
+    if soporte == "NO" and fecha is not None:
+        raise ValueError("La Fecha Soporte Extendido solo se llena cuando Soporte Extendido es SI")
 
 
 @router.post("/upload/manual")
