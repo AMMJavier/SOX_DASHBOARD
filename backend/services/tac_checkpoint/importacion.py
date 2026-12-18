@@ -2,7 +2,9 @@
 
 - Se busca la hoja y la fila de encabezado que reconocen más columnas; los encabezados
   se comparan sin tildes, mayúsculas ni signos ("N.º caso" = "n_o_caso").
-- La llave es el N.º de caso (numero_requerimiento, sin distinguir mayúsculas ni espacios):
+- Cada fila es de una entidad (Check Point o Ebtel): la de la columna «Entidad» si el archivo
+  la trae, o la que se eligió al cargar.
+- La llave es entidad + N.º de caso (numero_requerimiento, sin distinguir mayúsculas ni espacios):
     * si no existe, se crea el caso;
     * si existe, solo se actualizan los campos que cambiaron (cada cambio queda en el historial);
     * una celda vacía NO borra el dato guardado.
@@ -25,7 +27,8 @@ from sqlalchemy.orm import Session
 
 from services.activos_expuestos.archivo_reader import ArchivoError, normalize_header, xlsx_sheets
 from services.tac_checkpoint.repository import (
-    DATE_FIELDS, DATETIME_FIELDS, EDITABLE, ETIQUETAS, NUMBER_FIELDS, SELECT_CASOS, SEVERIDADES, TABLE,
+    DATE_FIELDS, DATETIME_FIELDS, EDITABLE, ENTIDAD_DEFECTO, ETIQUETAS, NUMBER_FIELDS, SELECT_CASOS, SEVERIDADES,
+    TABLE,
     ValidacionError, hoy, log_events, parse_datetime, rows, texto_historial, validar,
 )
 
@@ -36,6 +39,7 @@ _HEADER_SCAN_ROWS = 30
 
 # Encabezados aceptados (ya normalizados) para cada campo de la tabla.
 ALIAS: Dict[str, Tuple[str, ...]] = {
+    "entidad": ("entidad", "proveedor", "fabricante"),
     "numero_requerimiento": ("n_o_caso", "no_caso", "n_caso", "nro_caso", "numero_caso", "numero_de_caso", "caso",
                              "numero_requerimiento", "numero_de_requerimiento", "n_requerimiento",
                              "n_o_requerimiento", "requerimiento", "ticket", "case_number", "case"),
@@ -220,6 +224,13 @@ def convertir(campo: str, valor: Any) -> Tuple[Any, Optional[str]]:
         except ValueError:
             return None, f"{etiqueta}: «{texto[:60]}» no es un número; se ignoró"
         return round(numero, 2), None
+    if campo == "entidad":
+        clave = re.sub(r"[^a-z]", "", _sin_tildes(texto))
+        if clave == "checkpoint":
+            return "CHECK_POINT", None
+        if clave == "ebtel":
+            return "EBTEL", None
+        return None, f"Entidad: «{texto[:40]}» no es Check Point ni Ebtel; se usó la entidad elegida al cargar"
     if campo == "severidad":
         clave = _sin_tildes(texto).upper()
         if clave in SEVERIDADES:
@@ -271,18 +282,21 @@ def _estado_desde_archivo(valores: dict, actual: Optional[dict], today: date) ->
     return None
 
 
-def _clave(numero: Any) -> str:
-    return str(numero or "").strip().lower()
+def _clave(entidad: str, numero: Any) -> Optional[Tuple[str, str]]:
+    numero = str(numero or "").strip().lower()
+    return (entidad, numero) if numero else None
 
 
-def planificar(db: Session, data: dict) -> dict:
+def planificar(db: Session, data: dict, entidad: str = ENTIDAD_DEFECTO) -> dict:
     registros, _ = _registros(data)
     today = hoy(db)
-    existentes = {_clave(c["numero_requerimiento"]): c for c in rows(db, SELECT_CASOS)}
+    existentes = {_clave(c["entidad"], c["numero_requerimiento"]): c for c in rows(db, SELECT_CASOS)}
 
-    ultimo_por_clave: Dict[str, int] = {}
+    for r in registros:
+        r["valores"].setdefault("entidad", entidad)
+    ultimo_por_clave: Dict[Tuple[str, str], int] = {}
     for i, r in enumerate(registros):
-        clave = _clave(r["valores"].get("numero_requerimiento"))
+        clave = _clave(r["valores"]["entidad"], r["valores"].get("numero_requerimiento"))
         if clave:
             ultimo_por_clave[clave] = i
 
@@ -290,13 +304,14 @@ def planificar(db: Session, data: dict) -> dict:
     for i, r in enumerate(registros):
         valores = dict(r["valores"])
         numero = valores.get("numero_requerimiento")
-        item = {"fila": r["fila"], "numero_requerimiento": numero, "caso_id": None, "accion": "ERROR",
+        item = {"fila": r["fila"], "entidad": valores["entidad"], "numero_requerimiento": numero,
+                "caso_id": None, "accion": "ERROR",
                 "cambios": [], "avisos": list(r["avisos"]), "error": None, "_limpio": None}
         items.append(item)
         if not numero:
             item["error"] = "La fila tiene datos pero no tiene N.º caso"
             continue
-        clave = _clave(numero)
+        clave = _clave(valores["entidad"], numero)
         if ultimo_por_clave[clave] != i:
             item["accion"] = "OMITIDA"
             item["avisos"].append(f"El N.º caso se repite más abajo (fila {registros[ultimo_por_clave[clave]]['fila']}); "
@@ -367,9 +382,9 @@ def _publico(plan: dict) -> List[dict]:
     return [{k: v for k, v in it.items() if not k.startswith("_")} for it in plan["items"]]
 
 
-def analizar(db: Session, nombre: str, content: bytes) -> dict:
+def analizar(db: Session, nombre: str, content: bytes, entidad: str = ENTIDAD_DEFECTO) -> dict:
     data = leer(nombre, content)
-    plan = planificar(db, data)
+    plan = planificar(db, data, entidad)
     sha = hashlib.sha256(content).hexdigest()
     previa = rows(db, f"SELECT fecha, usuario FROM {CARGAS_TABLE} WHERE sha256 = :sha ORDER BY fecha DESC LIMIT 1",
                   {"sha": sha})
@@ -377,15 +392,16 @@ def analizar(db: Session, nombre: str, content: bytes) -> dict:
         "archivo": nombre, "formato": data["formato"], "hoja": data["hoja"], "delimitador": data["delimitador"],
         "fila_encabezado": data["encabezado"] + 1, "columnas": _columnas(data), "resumen": plan["resumen"],
         "items": _publico(plan), "ya_cargado": previa[0] if previa else None, "aplicado": False,
+        "entidad": entidad,
     }
 
 
 # ---------------------------------------------------------------------------
 # Aplicar
 # ---------------------------------------------------------------------------
-def aplicar(db: Session, nombre: str, content: bytes, usuario: str) -> dict:
+def aplicar(db: Session, nombre: str, content: bytes, usuario: str, entidad: str = ENTIDAD_DEFECTO) -> dict:
     data = leer(nombre, content)
-    plan = planificar(db, data)
+    plan = planificar(db, data, entidad)
     nota = f"Carga de archivo: {nombre}"[:4000]
     for it in plan["items"]:
         limpio = it.pop("_limpio")
@@ -412,7 +428,7 @@ def aplicar(db: Session, nombre: str, content: bytes, usuario: str) -> dict:
                                     for c in it["cambios"]])
         except IntegrityError as exc:
             it["accion"] = "ERROR"
-            it["error"] = ("El N.º caso ya existe" if "ux_tac_cp_casos_req" in str(exc.orig)
+            it["error"] = ("El N.º caso ya existe en esa entidad" if "ux_tac_cp_casos" in str(exc.orig)
                            else "La base rechazó la fila (revise fechas y estado)")
     resumen = {k: sum(1 for it in plan["items"] if it["accion"] == a) for k, a in (
         ("crear", "CREAR"), ("actualizar", "ACTUALIZAR"), ("sin_cambios", "SIN_CAMBIOS"),
@@ -420,20 +436,20 @@ def aplicar(db: Session, nombre: str, content: bytes, usuario: str) -> dict:
     resumen["campos"] = sum(len(it["cambios"]) for it in plan["items"] if it["accion"] == "ACTUALIZAR")
     resumen["filas"] = len(plan["items"])
     carga_id = db.execute(text(
-        f"INSERT INTO {CARGAS_TABLE} (usuario, nombre_archivo, sha256, filas, creados, actualizados, sin_cambios, "
-        "con_error, campos_cambiados) VALUES (:usuario, :nombre, :sha, :filas, :crear, :actualizar, :sin_cambios, "
+        f"INSERT INTO {CARGAS_TABLE} (usuario, entidad, nombre_archivo, sha256, filas, creados, actualizados, sin_cambios, "
+        "con_error, campos_cambiados) VALUES (:usuario, :entidad, :nombre, :sha, :filas, :crear, :actualizar, :sin_cambios, "
         ":errores, :campos) RETURNING id"),
-        {"usuario": usuario, "nombre": nombre[:255], "sha": hashlib.sha256(content).hexdigest(), **resumen}).scalar()
+        {"usuario": usuario, "entidad": entidad, "nombre": nombre[:255], "sha": hashlib.sha256(content).hexdigest(), **resumen}).scalar()
     db.commit()
     return {
         "archivo": nombre, "formato": data["formato"], "hoja": data["hoja"], "delimitador": data["delimitador"],
         "fila_encabezado": data["encabezado"] + 1, "columnas": _columnas(data), "resumen": resumen,
-        "items": plan["items"], "ya_cargado": None, "aplicado": True, "carga_id": carga_id,
+        "items": plan["items"], "ya_cargado": None, "aplicado": True, "carga_id": carga_id, "entidad": entidad,
     }
 
 
 def cargas_recientes(db: Session, limite: int = 20) -> List[dict]:
     return rows(db, f"""
-        SELECT id, fecha, usuario, nombre_archivo, filas, creados, actualizados, sin_cambios, con_error,
+        SELECT id, fecha, usuario, entidad, nombre_archivo, filas, creados, actualizados, sin_cambios, con_error,
                campos_cambiados
           FROM {CARGAS_TABLE} ORDER BY fecha DESC, id DESC LIMIT :limite""", {"limite": limite})

@@ -85,7 +85,7 @@ def historial_por_requerimiento(
                 SELECT h.grupo, COUNT(*) AS total_cambios, MIN(h.fecha) AS primera_fecha,
                        BOOL_OR(h.operacion = 'ELIMINACION') AS eliminado
                   FROM h JOIN g ON g.grupo = h.grupo GROUP BY h.grupo)
-            SELECT u.*, r.total_cambios, r.primera_fecha, r.eliminado, c.estado AS estado_actual
+            SELECT u.*, r.total_cambios, r.primera_fecha, r.eliminado, c.estado AS estado_actual, c.entidad
               FROM ultimo u
               JOIN resumen r ON r.grupo = u.grupo
               LEFT JOIN {TABLE} c ON c.id = u.caso_id

@@ -6,12 +6,12 @@ import { formatDateTime, todayEcuador } from "../../utils/dateTime";
 import {
   crearCaso, descargarEvidencia, editarCaso, eliminarCaso, eliminarEvidencia, getCaso, subirEvidencias,
 } from "../../services/tacCheckpoint/tacCheckpointApi";
-import { CUMPLIMIENTO_CSS, ORDEN_SEVERIDADES, SEVERIDADES } from "./campos";
+import { CUMPLIMIENTO_CSS, ENTIDADES, ORDEN_ENTIDADES, ORDEN_SEVERIDADES, SEVERIDADES } from "./campos";
 import { ESTADOS, ErrorBox, ORDEN_ESTADOS, SlaBadge, tamanio } from "./ui";
 
 const ACCEPT = ".msg,.eml,.pdf,.png,.jpg,.jpeg,.txt,.docx,.xlsx,.zip";
 const VACIO = {
-  numero_requerimiento: "", asunto: "", descripcion: "", fecha_ingreso: "", hora_apertura: "", severidad: "",
+  entidad: "CHECK_POINT", numero_requerimiento: "", asunto: "", descripcion: "", fecha_ingreso: "", hora_apertura: "", severidad: "",
   estado: "SIN_ATENDER", estado_detalle: "", motivo_abierto: "", fecha_finalizacion: "", solicitante: "",
   fecha_primera_respuesta: "", compromiso_respuesta_horas: "", fecha_ultima_actualizacion: "",
   acciones_realizadas: "", acciones_pendientes: "", responsable_siguiente: "", proximo_seguimiento: "",
@@ -56,10 +56,15 @@ const INPUT = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm fon
  * Panel lateral: alta o edición de un caso y sus evidencias.
  * casoId = null -> caso nuevo; tras guardarlo el panel queda abierto para subir evidencias.
  */
-export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onClose, onChanged, focusEvidencias }) {
+export default function CasoDrawer({
+  casoId: casoInicial, entidadInicial, solicitantes = [], onClose, onChanged, focusEvidencias,
+}) {
   const [casoId, setCasoId] = useState(casoInicial);
   const [caso, setCaso] = useState(null);
-  const [form, setForm] = useState({ ...VACIO, fecha_ingreso: todayEcuador() });
+  const [form, setForm] = useState({
+    ...VACIO, entidad: ENTIDADES[entidadInicial] ? entidadInicial : VACIO.entidad, fecha_ingreso: todayEcuador(),
+  });
+  const nombreEntidad = ENTIDADES[form.entidad]?.label || "la entidad";
   const [error, setError] = useState("");
   const [aviso, setAviso] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,7 +119,7 @@ export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onC
       const saved = casoId ? await editarCaso(casoId, body) : await crearCaso(body);
       if (!casoId) {
         setCasoId(saved.id);
-        setAviso("Caso registrado. Ya puede adjuntar las evidencias (correos .msg del TAC).");
+        setAviso("Caso registrado. Ya puede adjuntar las evidencias (correos .msg).");
       } else {
         await cargar(saved.id);
         setAviso("Cambios guardados.");
@@ -192,14 +197,17 @@ export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onC
           {aviso && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{aviso}</div>}
 
           <form id="caso-form" onSubmit={guardar} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Entidad" required hint="Quién atiende el caso">
+              <select className={INPUT} value={form.entidad} onChange={set("entidad")} required>
+                {ORDEN_ENTIDADES.map((k) => <option key={k} value={k}>{ENTIDADES[k].label}</option>)}
+              </select>
+            </Field>
+            <Field label="Número de requerimiento" required>
+              <input className={INPUT} value={form.numero_requerimiento} onChange={set("numero_requerimiento")}
+                maxLength={100} required placeholder={form.entidad === "CHECK_POINT" ? "p. ej. 6-0003845123" : "N.º de caso"} />
+            </Field>
             <div className="sm:col-span-2">
-              <Field label="Número de requerimiento" required>
-                <input className={INPUT} value={form.numero_requerimiento} onChange={set("numero_requerimiento")}
-                  maxLength={100} required placeholder="p. ej. 6-0003845123" />
-              </Field>
-            </div>
-            <div className="sm:col-span-2">
-              <Field label="Subject" hint="Asunto del caso en el portal de Check Point">
+              <Field label="Subject" hint={`Asunto del caso en el portal de ${nombreEntidad}`}>
                 <input className={INPUT} value={form.asunto} onChange={set("asunto")} maxLength={1000} />
               </Field>
             </div>
@@ -236,11 +244,11 @@ export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onC
                 {solicitantes.map((s) => <option key={s} value={s} />)}
               </datalist>
             </Field>
-            <Field label="Estado en Check Point" hint="Texto libre, p. ej. «Pendiente Check Point»">
+            <Field label={`Estado en ${nombreEntidad}`} hint={`Texto libre, p. ej. «Pendiente ${nombreEntidad}»`}>
               <input className={INPUT} value={form.estado_detalle} onChange={set("estado_detalle")} maxLength={200} />
             </Field>
 
-            <h3 className="border-t border-slate-200 pt-4 text-sm font-bold text-slate-900 sm:col-span-2">Seguimiento con Check Point</h3>
+            <h3 className="border-t border-slate-200 pt-4 text-sm font-bold text-slate-900 sm:col-span-2">Seguimiento con {nombreEntidad}</h3>
             {caso && (
               <div className="grid grid-cols-2 gap-2 sm:col-span-2 md:grid-cols-3">
                 <Indicador label="Tiempo primera respuesta"
@@ -302,7 +310,7 @@ export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onC
               <p className="text-sm text-slate-500">Guarde el caso para adjuntar evidencias.</p>
             ) : (
               <>
-                <p className="mb-3 text-xs text-slate-500">Correos del TAC (.msg / .eml), PDF, capturas u otros archivos. Máx. 25 MB por archivo.</p>
+                <p className="mb-3 text-xs text-slate-500">Correos (.msg / .eml), PDF, capturas u otros archivos. Máx. 25 MB por archivo.</p>
                 <ul className="mb-4 divide-y divide-slate-100">
                   {(caso?.archivos || []).length === 0 && <li className="py-2 text-sm text-slate-400">Sin evidencias todavía.</li>}
                   {(caso?.archivos || []).map((ev) => (
@@ -345,7 +353,7 @@ export default function CasoDrawer({ casoId: casoInicial, solicitantes = [], onC
                 </div>
                 {archivos.length > 0 && (
                   <div className="mt-3 flex gap-2">
-                    <input className={`${INPUT} flex-1`} placeholder="Nota opcional (p. ej. respuesta del TAC del 12/12)" value={nota}
+                    <input className={`${INPUT} flex-1`} placeholder="Nota opcional (p. ej. respuesta del 12/12)" value={nota}
                       onChange={(e) => setNota(e.target.value)} maxLength={500} />
                     <button type="button" onClick={subir} disabled={busy}
                       className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60">

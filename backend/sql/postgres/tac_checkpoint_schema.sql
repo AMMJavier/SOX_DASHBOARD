@@ -138,3 +138,27 @@ CREATE TABLE IF NOT EXISTS tac_checkpoint_cargas (
 );
 
 CREATE INDEX IF NOT EXISTS ix_tac_cp_cargas_fecha ON tac_checkpoint_cargas (fecha DESC);
+
+
+-- ---------------------------------------------------------------------
+-- Entidad que atiende el caso: CHECK_POINT (TAC de Check Point) o EBTEL.
+-- Los casos que ya existían quedan como CHECK_POINT. El número de
+-- requerimiento no se repite dentro de una misma entidad.
+-- ---------------------------------------------------------------------
+ALTER TABLE tac_checkpoint_casos ADD COLUMN IF NOT EXISTS entidad VARCHAR(20) NOT NULL DEFAULT 'CHECK_POINT';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tac_cp_entidad') THEN
+        ALTER TABLE tac_checkpoint_casos ADD CONSTRAINT ck_tac_cp_entidad
+            CHECK (entidad IN ('CHECK_POINT', 'EBTEL'));
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tac_cp_casos_entidad_req
+    ON tac_checkpoint_casos (entidad, LOWER(TRIM(numero_requerimiento)));
+DROP INDEX IF EXISTS ux_tac_cp_casos_req;
+CREATE INDEX IF NOT EXISTS ix_tac_cp_casos_entidad ON tac_checkpoint_casos (entidad);
+
+-- Entidad elegida al cargar el archivo (las filas sin columna Entidad toman esta).
+ALTER TABLE tac_checkpoint_cargas ADD COLUMN IF NOT EXISTS entidad VARCHAR(20);

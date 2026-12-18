@@ -7,12 +7,12 @@ import CasoDrawer from "../../components/TacCheckpoint/CasoDrawer";
 import ExportButtons from "../../components/TacCheckpoint/ExportButtons";
 import { ESTADOS, ErrorBox, EstadoBadge, Kpi, SlaBadge, fecha } from "../../components/TacCheckpoint/ui";
 import {
-  COLUMNAS_SEGUIMIENTO, CUMPLIMIENTO_CSS, ORDEN_SEVERIDADES, SEVERIDADES, fechaHora,
+  COLUMNAS_SEGUIMIENTO, CUMPLIMIENTO_CSS, ENTIDADES, ORDEN_ENTIDADES, ORDEN_SEVERIDADES, SEVERIDADES, fechaHora,
 } from "../../components/TacCheckpoint/campos";
 import { getCasos, getDashboard } from "../../services/tacCheckpoint/tacCheckpointApi";
 
 const PAGE_SIZE = 25;
-const FILTROS = ["q", "estado", "severidad", "solicitante", "desde", "hasta", "evidencia", "orden", "vista"];
+const FILTROS = ["entidad", "q", "estado", "severidad", "solicitante", "desde", "hasta", "evidencia", "orden", "vista"];
 const NO_SON_FILTRO = ["orden", "vista"];
 const ESTADO_OPCIONES = [
   { value: "ABIERTOS", label: "Abiertos (sin atender + en atención)" },
@@ -48,6 +48,12 @@ function SeveridadBadge({ value }) {
   const s = SEVERIDADES[value];
   if (!s) return VACIO;
   return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${s.badge}`}>{s.label}</span>;
+}
+
+function EntidadBadge({ value }) {
+  const e = ENTIDADES[value];
+  if (!e) return VACIO;
+  return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${e.badge}`}>{e.label}</span>;
 }
 
 function Pastilla({ value }) {
@@ -115,7 +121,7 @@ export default function Casos() {
       .then((r) => { setData(r); setError(""); })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-    getDashboard().then((d) => setKpis(d.kpis)).catch(() => {});
+    getDashboard(filtros.entidad).then((d) => setKpis(d.kpis)).catch(() => {});
   }, [filtros, page]);
 
   useEffect(() => { cargar(); }, [cargar]);
@@ -127,6 +133,7 @@ export default function Casos() {
   }, [busqueda, params, update]);
 
   const filtrosTexto = [
+    filtros.entidad && `Entidad: ${ENTIDADES[filtros.entidad]?.label || filtros.entidad}`,
     filtros.q && `Búsqueda: ${filtros.q}`,
     filtros.estado && `Estado: ${ESTADO_OPCIONES.find((o) => o.value === filtros.estado)?.label}`,
     filtros.severidad && `Severidad: ${SEVERIDADES[filtros.severidad]?.label || "Sin severidad"}`,
@@ -152,10 +159,10 @@ export default function Casos() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Casos TAC Checkpoint</h1>
-          <p className="text-sm text-slate-500">Bitácora de requerimientos subidos al TAC. Clic en una fila para editarla o adjuntar evidencias.</p>
+          <p className="text-sm text-slate-500">Bitácora de requerimientos escalados a Check Point y Ebtel. Clic en una fila para editarla o adjuntar evidencias.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ExportButtons filtros={filtros} filtrosTexto={filtrosTexto} onError={setError} />
+          <ExportButtons filtros={filtros} filtrosTexto={filtrosTexto} entidad={filtros.entidad} onError={setError} />
           <button type="button" onClick={() => setDrawer({ id: null })}
             className="flex h-10 items-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-bold text-white hover:bg-slate-800">
             <Plus size={17} /> Nuevo caso
@@ -171,6 +178,13 @@ export default function Casos() {
       </div>
 
       <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <label className="flex min-w-40 flex-col gap-1 text-xs font-bold text-slate-500">
+          Entidad
+          <select className={INPUT} value={filtros.entidad} onChange={(e) => update({ entidad: e.target.value })}>
+            <option value="">Todas</option>
+            {ORDEN_ENTIDADES.map((k) => <option key={k} value={k}>{ENTIDADES[k].label}</option>)}
+          </select>
+        </label>
         <label className="flex min-w-64 flex-[2] flex-col gap-1 text-xs font-bold text-slate-500">
           Buscar
           <span className="relative">
@@ -262,14 +276,15 @@ export default function Casos() {
                   </th>
                 ))}
                 <th className="px-4 py-3 align-bottom">Estado del caso</th>
+                <th className="px-4 py-3 align-bottom">Entidad</th>
                 <th className="px-4 py-3 align-bottom">Solicitante</th>
                 <th className="px-4 py-3 align-bottom">Evidencia</th>
               </tr>
             </thead>
             <tbody>
-              {loading && !data && <tr><td colSpan={COLUMNAS_SEGUIMIENTO.length + 3} className="px-4 py-10 text-center text-slate-400">Cargando…</td></tr>}
+              {loading && !data && <tr><td colSpan={COLUMNAS_SEGUIMIENTO.length + 4} className="px-4 py-10 text-center text-slate-400">Cargando…</td></tr>}
               {data && items.length === 0 && (
-                <tr><td colSpan={COLUMNAS_SEGUIMIENTO.length + 3} className="px-4 py-10 text-center text-slate-400">
+                <tr><td colSpan={COLUMNAS_SEGUIMIENTO.length + 4} className="px-4 py-10 text-center text-slate-400">
                   {hayFiltros ? "Ningún caso cumple los filtros." : "Todavía no hay casos. Registre uno o cargue el Excel de seguimiento."}
                 </td></tr>
               )}
@@ -283,6 +298,7 @@ export default function Casos() {
                     </td>
                   ))}
                   <td className="px-4 py-3"><EstadoBadge estado={c.estado} /></td>
+                  <td className="px-4 py-3"><EntidadBadge value={c.entidad} /></td>
                   <td className="whitespace-nowrap px-4 py-3">{c.solicitante || VACIO}</td>
                   <td className="px-4 py-3"><BotonEvidencia caso={c} onClick={() => abrir(c, true)} /></td>
                 </tr>
@@ -317,7 +333,7 @@ export default function Casos() {
                 <tr key={c.id} onClick={() => abrir(c)}
                   className={`cursor-pointer border-t border-slate-100 align-top hover:bg-emerald-50/40 ${loading ? "opacity-60" : ""}`}>
                   <td className="px-4 py-3 font-semibold text-slate-900">
-                    {c.numero_requerimiento}
+                    <span className="flex items-center gap-2 whitespace-nowrap">{c.numero_requerimiento} <EntidadBadge value={c.entidad} /></span>
                     {c.asunto && <span className="mt-0.5 block max-w-[14rem] truncate text-xs font-normal text-slate-500" title={c.asunto}>{c.asunto}</span>}
                   </td>
                   <td className="max-w-xs px-4 py-3 text-slate-700"><Texto value={c.descripcion} /></td>
@@ -349,7 +365,7 @@ export default function Casos() {
       <Pagination currentPage={page} totalPages={totalPages} onPageChange={(p) => update({ page: String(p) })} />
 
       {drawer && (
-        <CasoDrawer key={drawer.id ?? "nuevo"} casoId={drawer.id} focusEvidencias={drawer.evidencias}
+        <CasoDrawer key={drawer.id ?? "nuevo"} casoId={drawer.id} entidadInicial={filtros.entidad} focusEvidencias={drawer.evidencias}
           solicitantes={data?.opciones?.solicitante || []} onClose={cerrarDrawer} onChanged={cargar} />
       )}
     </div>

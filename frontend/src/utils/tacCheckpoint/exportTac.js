@@ -3,13 +3,14 @@ import { saveAs } from "file-saver";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-import { COLUMNAS_SEGUIMIENTO, SEVERIDADES } from "../../components/TacCheckpoint/campos";
+import { COLUMNAS_SEGUIMIENTO, ENTIDADES, SEVERIDADES } from "../../components/TacCheckpoint/campos";
 import { nowEcuador, todayEcuador } from "../dateTime";
 
 // Columnas del Excel: las de la matriz de seguimiento (mismos encabezados, así se puede
 // volver a cargar en «Cargar archivo») más las propias del portal.
 export const COLUMNAS = [
   ...COLUMNAS_SEGUIMIENTO.map((c) => [c.key, c.label, c.ancho, c.tipo]),
+  ["entidad", "Entidad", 13, "entidad"],
   ["estado", "Estado del caso", 13, "estado"],
   ["solicitante", "Solicitante", 22, "texto"],
   ["evidencias_nombres", "Evidencia", 40, "evidencia"],
@@ -46,6 +47,7 @@ function valorExcel(item, key, tipo) {
   }
   if (tipo === "severidad") return SEVERIDADES[v]?.label || "";
   if (tipo === "estado") return ESTADO[v] || v || "";
+  if (tipo === "entidad") return ENTIDADES[v]?.label || v || "";
   if (tipo === "evidencia") return item.evidencias ? `${item.evidencias}: ${item.evidencias_nombres || ""}` : "Sin evidencia";
   return safeExcel(v);
 }
@@ -71,7 +73,7 @@ function hojaSeguimiento(wb) {
 }
 
 /** Excel con la matriz completa de seguimiento (todas las filas que cumplen los filtros). */
-export async function exportarExcel(items, filtrosTexto = "") {
+export async function exportarExcel(items, filtrosTexto = "", entidad = "") {
   const wb = new ExcelJS.Workbook();
   const sheet = hojaSeguimiento(wb);
   items.forEach((item) => sheet.addRow(COLUMNAS.map(([key, , , tipo]) => valorExcel(item, key, tipo))));
@@ -88,6 +90,7 @@ export async function exportarExcel(items, filtrosTexto = "") {
   info.columns = [{ width: 26 }, { width: 90 }];
   info.addRows([
     ["Reporte", "Casos TAC Checkpoint - Seguimiento de casos"],
+    ["Entidad", ENTIDADES[entidad]?.label || "Todas (Check Point y Ebtel)"],
     ["Generado", nowEcuador()],
     ["Casos exportados", items.length],
     ["Filtros aplicados", filtrosTexto || "Ninguno (matriz completa)"],
@@ -97,7 +100,7 @@ export async function exportarExcel(items, filtrosTexto = "") {
   info.getColumn(1).font = { bold: true };
 
   const buffer = await wb.xlsx.writeBuffer();
-  saveAs(new Blob([buffer], { type: MIME_XLSX }), `casos_tac_checkpoint_${todayEcuador()}.xlsx`);
+  saveAs(new Blob([buffer], { type: MIME_XLSX }), `casos_tac_${entidad ? entidad.toLowerCase() : "todas"}_${todayEcuador()}.xlsx`);
 }
 
 /** Plantilla vacía con los encabezados que reconoce la carga de archivos. */
@@ -105,16 +108,22 @@ export async function exportarPlantilla() {
   const wb = new ExcelJS.Workbook();
   const sheet = hojaSeguimiento(wb);
   const sev = sheet.getColumn("severidad").number;
+  const ent = sheet.getColumn("entidad").number;
   for (let r = 2; r <= 200; r += 1) {
     sheet.getCell(r, sev).dataValidation = { type: "list", allowBlank: true, formulae: ['"Crítica,Alta,Media,Baja"'] };
+    sheet.getCell(r, ent).dataValidation = { type: "list", allowBlank: true, formulae: ['"Check Point,Ebtel"'] };
   }
   const buffer = await wb.xlsx.writeBuffer();
   saveAs(new Blob([buffer], { type: MIME_XLSX }), "plantilla_seguimiento_casos_tac.xlsx");
 }
 
 // ---------------------------------------------------------------------------
-// PDF gerencial: una sola página A4 vertical con formato de informe.
+// PDF gerencial: una página A4 vertical por entidad, con formato de informe.
 // ---------------------------------------------------------------------------
+const TEXTOS_ENTIDAD = {
+  CHECK_POINT: { nombre: "Check Point", titulo: "Casos TAC Check Point", destino: "al TAC de Check Point", quien: "el TAC", de: "del TAC" },
+  EBTEL: { nombre: "Ebtel", titulo: "Casos Ebtel", destino: "a Ebtel", quien: "Ebtel", de: "de Ebtel" },
+};
 const INK = [15, 23, 42];
 const MUTED = [100, 116, 139];
 const RULE = [226, 232, 240];
@@ -144,11 +153,11 @@ function seccion(doc, x, y, w, titulo, derecha) {
   doc.setFont("helvetica", "normal");
 }
 
-function resumenTexto(k, corte, antiguos) {
+function resumenTexto(k, corte, antiguos, t) {
   const total = n(k.total);
-  if (!total) return "Aún no hay casos registrados en la bitácora del TAC de Check Point.";
+  if (!total) return `Aún no hay casos escalados ${t.destino} registrados en la bitácora.`;
   const partes = [];
-  partes.push(`Al ${fechaLarga(corte)} la bitácora registra ${plural(total, "caso escalado", "casos escalados")} al TAC de Check Point: `
+  partes.push(`Al ${fechaLarga(corte)} la bitácora registra ${plural(total, "caso escalado", "casos escalados")} ${t.destino}: `
     + `${plural(n(k.abiertos), "abierto", "abiertos")} (${n(k.en_atencion)} en atención y ${n(k.sin_atender)} sin atender) `
     + `y ${plural(n(k.cerrados), "cerrado", "cerrados")}.`);
   if (k.promedio_atencion === null || k.promedio_atencion === undefined) {
@@ -163,11 +172,11 @@ function resumenTexto(k, corte, antiguos) {
   return partes.join(" ");
 }
 
-function alertas(k, data) {
+function alertas(k, data, t) {
   const out = [];
   const ant = data?.antiguedad_abiertos || [];
   const mas30 = ant.slice(3).reduce((s, a) => s + n(a.casos), 0);
-  if (n(k.sin_atender)) out.push(["alerta", `${plural(n(k.sin_atender), "caso sigue", "casos siguen")} sin respuesta del TAC.`]);
+  if (n(k.sin_atender)) out.push(["alerta", `${plural(n(k.sin_atender), "caso sigue", "casos siguen")} sin respuesta ${t.de}.`]);
   if (mas30) out.push(["alerta", `${plural(mas30, "caso abierto supera", "casos abiertos superan")} los 30 días.`]);
   if (n(k.sin_evidencia)) out.push(["aviso", `${plural(n(k.sin_evidencia), "caso no tiene", "casos no tienen")} evidencia adjunta (correo .msg u otro respaldo).`]);
   const mes = (data?.por_mes || []).slice(-1)[0];
@@ -254,13 +263,26 @@ function antiguedad(doc, x, y, w, datos) {
   });
 }
 
-/** Reporte gerencial de una página (A4 vertical) a partir de GET /tac-checkpoint/dashboard. */
-export function exportarPdfGerencial(data) {
+/**
+ * Reporte gerencial a partir de GET /tac-checkpoint/dashboard?entidad=…
+ * paginas: [{ entidad: "CHECK_POINT" | "EBTEL", data }] → una página por entidad.
+ */
+export function exportarPdfGerencial(paginas) {
   const corte = todayEcuador();
   const generado = nowEcuador({ seconds: false });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  paginas.forEach(({ entidad, data }, i) => {
+    if (i) doc.addPage();
+    paginaGerencial(doc, data, TEXTOS_ENTIDAD[entidad] || TEXTOS_ENTIDAD.CHECK_POINT,
+      { corte, generado, pagina: i + 1, total: paginas.length });
+  });
+  const sufijo = paginas.length === 1 ? (paginas[0].entidad || "").toLowerCase() : "por_entidad";
+  doc.save(`reporte_gerencial_tac_${sufijo}_${corte}.pdf`);
+}
+
+function paginaGerencial(doc, data, t, { corte, generado, pagina, total: paginas }) {
   const k = data?.kpis || {};
   const antiguos = data?.mas_antiguos || [];
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const M = 16;
@@ -269,11 +291,11 @@ export function exportarPdfGerencial(data) {
   // Encabezado tipo informe
   doc.setFillColor(...ACCENT); doc.rect(0, 0, W, 2.2, "F");
   doc.setFont("helvetica", "bold"); doc.setFontSize(7.5); doc.setTextColor(...ACCENT);
-  doc.text("INFORME GERENCIAL · SOPORTE CHECK POINT", M, 15, { charSpace: 0.4 });
+  doc.text(`INFORME GERENCIAL · SOPORTE ${t.nombre.toUpperCase()}`, M, 15, { charSpace: 0.4 });
   doc.setFontSize(20); doc.setTextColor(...INK);
-  doc.text("Casos TAC Check Point", M, 24);
+  doc.text(t.titulo, M, 24);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...MUTED);
-  doc.text("Seguimiento de requerimientos escalados al TAC", M, 30);
+  doc.text(`Seguimiento de requerimientos escalados ${t.destino}`, M, 30);
   doc.setFontSize(7); doc.text("Fecha de corte", W - M, 15, { align: "right" });
   doc.setFont("helvetica", "bold"); doc.setFontSize(10.5); doc.setTextColor(...INK);
   doc.text(fechaLarga(corte), W - M, 21, { align: "right" });
@@ -284,7 +306,7 @@ export function exportarPdfGerencial(data) {
   // Resumen ejecutivo
   seccion(doc, M, 43, CW, "Resumen ejecutivo");
   doc.setFontSize(9.5); doc.setTextColor(...INK);
-  const lineas = doc.splitTextToSize(resumenTexto(k, corte, antiguos), CW);
+  const lineas = doc.splitTextToSize(resumenTexto(k, corte, antiguos, t), CW);
   doc.text(lineas, M, 51, { lineHeightFactor: 1.45 });
   let y = 51 + lineas.length * 5 + 4;
 
@@ -342,12 +364,12 @@ export function exportarPdfGerencial(data) {
   // Puntos de atención
   seccion(doc, M, y, CW, "Puntos de atención");
   const COLOR = { alerta: RGB.SIN_ATENDER, aviso: RGB.EN_ATENCION, ok: RGB.CERRADO, info: MUTED };
-  alertas(k, data).forEach(([tipo, texto], i) => {
+  alertas(k, data, t).forEach(([tipo, texto], i) => {
     const ay = y + 8 + i * 5.6;
     doc.setFillColor(...COLOR[tipo]); doc.circle(M + 1.3, ay - 1.1, 1.1, "F");
     doc.setFontSize(8.5); doc.setTextColor(...INK); doc.text(texto, M + 4.5, ay);
   });
-  y += 8 + alertas(k, data).length * 5.6 + 3;
+  y += 8 + alertas(k, data, t).length * 5.6 + 3;
 
   // Tabla
   seccion(doc, M, y, CW, "Casos abiertos con más días de atención");
@@ -386,7 +408,6 @@ export function exportarPdfGerencial(data) {
   doc.setDrawColor(...RULE); doc.setLineWidth(0.25); doc.line(M, H - 15, W - M, H - 15);
   doc.setFontSize(6.5); doc.setTextColor(...MUTED);
   doc.text(doc.splitTextToSize("Definiciones: SLA de atención = días desde el ingreso hasta la finalización, o hasta la fecha de corte si el caso sigue abierto. "
-    + "Sin atender = el TAC aún no responde. Fuente: Portal SOX, módulo Casos TAC Checkpoint.", CW - 48), M, H - 11);
-  doc.text("Uso interno · Página 1 de 1", W - M, H - 11, { align: "right" });
-  doc.save(`reporte_gerencial_tac_checkpoint_${corte}.pdf`);
+    + `Sin atender = ${t.quien} aún no responde. Fuente: Portal SOX, módulo Casos TAC Checkpoint (${t.nombre}).`, CW - 48), M, H - 11);
+  doc.text(`Uso interno · Página ${pagina} de ${paginas}`, W - M, H - 11, { align: "right" });
 }

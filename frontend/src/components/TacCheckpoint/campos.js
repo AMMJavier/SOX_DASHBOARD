@@ -9,6 +9,13 @@ export const SEVERIDADES = {
 };
 export const ORDEN_SEVERIDADES = ["CRITICA", "ALTA", "MEDIA", "BAJA"];
 
+// Entidad que atiende el caso. El número de requerimiento no se repite dentro de una entidad.
+export const ENTIDADES = {
+  CHECK_POINT: { label: "Check Point", badge: "bg-pink-50 text-pink-700 ring-1 ring-pink-200" },
+  EBTEL: { label: "Ebtel", badge: "bg-sky-50 text-sky-700 ring-1 ring-sky-200" },
+};
+export const ORDEN_ENTIDADES = ["CHECK_POINT", "EBTEL"];
+
 // tipo: texto | largo | fecha | fechaHora | numero | severidad | calculado
 export const COLUMNAS_SEGUIMIENTO = [
   { key: "numero_requerimiento", label: "N.º caso", tipo: "texto", ancho: 18 },
@@ -44,7 +51,8 @@ export const COLUMNAS_SEGUIMIENTO = [
 export const CAMPOS = {
   ...Object.fromEntries(COLUMNAS_SEGUIMIENTO.map((c) => [c.key, c.label])),
   numero_requerimiento: "N.º caso",
-  estado_detalle: "Estado (Check Point)",
+  entidad: "Entidad",
+  estado_detalle: "Estado en la entidad",
   fecha_ingreso: "Fecha de ingreso",
   fecha_finalizacion: "Fecha resolución real",
   estado: "Estado del caso",

@@ -90,11 +90,17 @@ trans = conn.begin()
 # Los commit() de los endpoints solo cierran un savepoint; el rollback final lo deshace todo.
 db = Session(bind=conn, join_transaction_mode="create_savepoint")
 Q = dict(q=None, estado=None, solicitante=None, desde=None, hasta=None, evidencia=None, severidad=None,
+         entidad=None,
          orden="ingreso_desc", page=1, page_size=25)
 try:
-    d = dashboard.resumen(db=db)
+    d = dashboard.resumen(entidad=None, db=db)
     ok(f"dashboard: {d['kpis']['total']} casos, {d['kpis']['abiertos']} abiertos, "
        f"{d['kpis']['cerrados']} cerrados, {len(d['por_mes'])} meses")
+    por_ent = {e["entidad"]: e["total"] for e in d["por_entidad"]}
+    d_cp = dashboard.resumen(entidad="CHECK_POINT", db=db)
+    d_eb = dashboard.resumen(entidad="EBTEL", db=db)
+    (ok if d_cp["kpis"]["total"] + d_eb["kpis"]["total"] == d["kpis"]["total"] else falla)(
+        f"dashboard por entidad: Check Point {d_cp['kpis']['total']}, Ebtel {d_eb['kpis']['total']} ({por_ent})")
     lista = casos.listar(**Q, db=db)
     ok(f"matriz: {lista['total']} casos")
     h = historial.historial(q=None, operacion=None, caso_id=None, grupo=None, page=1, page_size=10, db=db)
@@ -123,6 +129,14 @@ try:
         falla("el requerimiento duplicado entró")
     except HTTPException as exc:
         (ok if exc.status_code == 409 else falla)(f"duplicado rechazado ({exc.status_code})")
+    (ok if nuevo["entidad"] == "CHECK_POINT" else falla)(f"entidad por defecto: {nuevo['entidad']}")
+    ebtel = casos.crear(data={"entidad": "EBTEL", "numero_requerimiento": REQ, "fecha_ingreso": "2026-01-05"},
+                        db=db, current=user)
+    (ok if ebtel["entidad"] == "EBTEL" else falla)("el mismo número entra como caso de Ebtel")
+    solo_eb = casos.listar(**{**Q, "q": REQ, "entidad": "EBTEL"}, db=db)
+    (ok if solo_eb["total"] == 1 and solo_eb["items"][0]["id"] == ebtel["id"] else falla)(
+        f"filtro por entidad: {solo_eb['total']} caso(s) de Ebtel")
+    casos.eliminar(ebtel["id"], db=db, current=user)
     cerrado = casos.editar(nuevo["id"], data={"estado": "CERRADO", "fecha_finalizacion": "2026-01-15"}, db=db, current=user)
     (ok if cerrado["estado"] == "CERRADO" and cerrado["sla_dias"] == 10 else falla)(
         f"cierre: estado {cerrado['estado']}, SLA {cerrado['sla_dias']} días (esperado 10)")
@@ -158,6 +172,9 @@ try:
     csv_prueba = ("N.º caso;Subject;Fecha apertura;Severidad;Estado;Fecha primera respuesta;Días abierto\n"
                   f"{REQ};Asunto de prueba;05/01/2026 09:00;Alta;Pendiente Check Point;05/01/2026 12:00;9\n"
                   f"{REQ2};Otro caso;06/01/2026;Baja;Pendiente Check Point;;\n").encode("utf-8")
+    previa_eb = importacion.analizar(db, "prueba.csv", csv_prueba, "EBTEL")
+    (ok if {it["accion"] for it in previa_eb["items"]} == {"CREAR"} else falla)(
+        "la misma carga elegida como Ebtel crea casos nuevos (no toca los de Check Point)")
     previa = importacion.analizar(db, "prueba.csv", csv_prueba)
     acciones = {it["numero_requerimiento"].upper(): it["accion"] for it in previa["items"]}
     (ok if acciones.get(REQ) == "ACTUALIZAR" and acciones.get(REQ2) == "CREAR" else falla)(

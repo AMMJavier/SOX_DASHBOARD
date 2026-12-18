@@ -25,17 +25,19 @@ async def _contenido(archivo: UploadFile) -> bytes:
 async def cargar(
     archivo: UploadFile = File(...),
     aplicar: bool = Form(default=False),
+    entidad: str = Form(default="CHECK_POINT", pattern="^(CHECK_POINT|EBTEL)$"),
     db: Session = Depends(get_assets_db),
     current: Usuario = Depends(get_current_user),
 ):
     """Matriz de seguimiento (.xlsx o .csv). aplicar=false devuelve la vista previa sin guardar;
-    aplicar=true crea los casos nuevos y actualiza solo los campos que cambiaron en los existentes."""
+    aplicar=true crea los casos nuevos y actualiza solo los campos que cambiaron en los existentes.
+    entidad: la de las filas que no traen columna Entidad."""
     nombre = (archivo.filename or "archivo").replace("\\", "/").split("/")[-1]
     content = await _contenido(archivo)
     try:
         if aplicar:
-            return importacion.aplicar(db, nombre, content, current.username)
-        return importacion.analizar(db, nombre, content)
+            return importacion.aplicar(db, nombre, content, current.username, entidad)
+        return importacion.analizar(db, nombre, content, entidad)
     except ArchivoError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))

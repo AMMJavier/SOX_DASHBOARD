@@ -44,11 +44,31 @@ const jsonBody = (method, body) => ({
   body: JSON.stringify(body),
 });
 
-/** GET /tac-checkpoint/dashboard — tarjetas y datos de los gráficos. */
-export const getDashboard = () => request("/dashboard");
+// Un backend anterior a la columna «entidad» ignora el filtro y devolvería las dos entidades mezcladas.
+const SIN_FILTRO_ENTIDAD = "El servidor no separa los casos por entidad (Check Point / Ebtel). "
+  + "Actualice el backend del módulo TAC, corra el script SQL y reinicie el servicio.";
+
+/**
+ * GET /tac-checkpoint/dashboard — tarjetas y datos de los gráficos.
+ * entidad: CHECK_POINT, EBTEL o vacío (todas). Con entidad, se exige que el servidor responda
+ * filtrado (un backend sin el filtro devolvería todos los casos y mezclaría las entidades).
+ */
+export async function getDashboard(entidad = "") {
+  const data = await request(`/dashboard${buildQuery({ entidad })}`);
+  if (entidad && data?.entidad !== entidad) {
+    throw new Error(SIN_FILTRO_ENTIDAD);
+  }
+  return data;
+}
 
 /** GET /tac-checkpoint/casos — matriz paginada con filtros. */
-export const getCasos = (filters = {}) => request(`/casos${buildQuery(filters)}`);
+export async function getCasos(filters = {}) {
+  const data = await request(`/casos${buildQuery(filters)}`);
+  if (filters.entidad && (data?.items || []).some((c) => c.entidad !== filters.entidad)) {
+    throw new Error(SIN_FILTRO_ENTIDAD);
+  }
+  return data;
+}
 
 /** Todas las filas que cumplen los filtros (para exportar a Excel). */
 export const getTodosLosCasos = (filters = {}) => getCasos({ ...filters, page: 1, page_size: 5000 });
@@ -87,11 +107,13 @@ export const getHistorialPorRequerimiento = (filters = {}) =>
 /**
  * POST /tac-checkpoint/cargas — matriz de seguimiento (.xlsx o .csv).
  * aplicar=false: vista previa sin guardar; aplicar=true: crea los nuevos y actualiza lo que cambió.
+ * entidad: la de las filas que no traen columna «Entidad».
  */
-export function cargarMatriz(file, aplicar = false) {
+export function cargarMatriz(file, aplicar = false, entidad = "CHECK_POINT") {
   const form = new FormData();
   form.append("archivo", file);
   form.append("aplicar", aplicar ? "true" : "false");
+  form.append("entidad", entidad);
   return request("/cargas", { method: "POST", body: form });
 }
 

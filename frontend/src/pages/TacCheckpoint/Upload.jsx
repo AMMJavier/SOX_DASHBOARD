@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 
 import ConfirmModal from "../../components/common/ConfirmModal";
-import { CAMPOS } from "../../components/TacCheckpoint/campos";
+import { CAMPOS, ENTIDADES, ORDEN_ENTIDADES } from "../../components/TacCheckpoint/campos";
 import { ErrorBox, tamanio } from "../../components/TacCheckpoint/ui";
 import { cargarMatriz, getCargas } from "../../services/tacCheckpoint/tacCheckpointApi";
 import { formatDateTime } from "../../utils/dateTime";
@@ -45,6 +45,7 @@ function Valor({ value, tono }) {
 
 export default function Upload() {
   const [archivo, setArchivo] = useState(null);
+  const [entidad, setEntidad] = useState("CHECK_POINT");
   const [resultado, setResultado] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -60,7 +61,7 @@ export default function Upload() {
     getCargas().then((r) => setCargas(r.items)).catch(() => setCargas([]));
   }, []);
 
-  async function analizar(file) {
+  async function analizar(file, ent = entidad) {
     if (!file) return;
     setArchivo(file); setResultado(null); setError(""); setFiltro(""); setAbiertos({});
     if (!/\.(xlsx|csv)$/i.test(file.name)) {
@@ -69,7 +70,7 @@ export default function Upload() {
     }
     setBusy("analizar");
     try {
-      setResultado(await cargarMatriz(file, false));
+      setResultado(await cargarMatriz(file, false, ent));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -81,7 +82,7 @@ export default function Upload() {
   async function aplicar() {
     setBusy("aplicar"); setError("");
     try {
-      setResultado(await cargarMatriz(archivo, true));
+      setResultado(await cargarMatriz(archivo, true, entidad));
       setFiltro(""); setAbiertos({});
       cargarHistorial();
     } catch (err) {
@@ -90,6 +91,12 @@ export default function Upload() {
       setBusy(""); setConfirmar(false);
     }
   }
+
+  // Cambiar la entidad vuelve a analizar el archivo elegido (la vista previa depende de ella).
+  const cambiarEntidad = (valor) => {
+    setEntidad(valor);
+    if (archivo) analizar(archivo, valor);
+  };
 
   const descargarPlantilla = () => exportarPlantilla().catch((err) => setError(err.message));
   const r = resultado?.resumen;
@@ -103,7 +110,7 @@ export default function Upload() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Cargar archivo</h1>
-          <p className="text-sm text-slate-500">Matriz «Seguimiento de casos Check Point» en Excel (.xlsx) o CSV.</p>
+          <p className="text-sm text-slate-500">Matriz de seguimiento de casos (Check Point o Ebtel) en Excel (.xlsx) o CSV.</p>
         </div>
         <button type="button" onClick={descargarPlantilla}
           className="flex h-10 items-center gap-2 rounded-lg border border-emerald-600 px-4 text-sm font-bold text-emerald-700 hover:bg-emerald-50">
@@ -114,12 +121,24 @@ export default function Upload() {
       <div className="flex gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
         <Info size={20} className="mt-0.5 shrink-0" />
         <ul className="list-disc space-y-1 pl-4">
-          <li>La llave es el <b>N.º caso</b>. Si el caso no existe se crea; si ya existe, solo se actualizan los datos que cambiaron y cada cambio queda en el historial.</li>
+          <li>Cada fila es de la <b>entidad</b> elegida abajo, salvo que el archivo traiga la columna «Entidad» (Check Point o Ebtel).</li>
+          <li>La llave es la entidad + el <b>N.º caso</b>. Si el caso no existe se crea; si ya existe, solo se actualizan los datos que cambiaron y cada cambio queda en el historial.</li>
           <li>Una celda vacía <b>no borra</b> lo que ya está guardado. Para quitar un dato, edítelo en la pantalla Casos.</li>
           <li>Días abierto, tiempos, cumplimientos y días sin actualización se ignoran: el portal los calcula.</li>
           <li>Con «Fecha resolución real» el caso queda Cerrado; con primera respuesta, En atención; si no, Sin atender.</li>
           <li>Primero se muestra una vista previa; nada se guarda hasta que pulse «Aplicar carga».</li>
         </ul>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <label className="flex flex-col gap-1 text-xs font-bold text-slate-600">
+          Entidad de los casos
+          <select value={entidad} onChange={(e) => cambiarEntidad(e.target.value)} disabled={Boolean(busy)}
+            className="h-10 w-52 rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal text-slate-800">
+            {ORDEN_ENTIDADES.map((k) => <option key={k} value={k}>{ENTIDADES[k].label}</option>)}
+          </select>
+        </label>
+        <p className="pb-2 text-xs text-slate-500">Si el archivo trae la columna «Entidad», se usa la de cada fila.</p>
       </div>
 
       <div
@@ -226,7 +245,10 @@ export default function Upload() {
                       <Fragment key={it.fila}>
                         <tr className="border-t border-slate-100 align-top">
                           <td className="px-4 py-3 text-slate-500">{it.fila}</td>
-                          <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{it.numero_requerimiento || "—"}</td>
+                          <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                            {it.numero_requerimiento || "—"}
+                            <span className="block text-xs font-normal text-slate-500">{ENTIDADES[it.entidad]?.label}</span>
+                          </td>
                           <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${a.css}`}>{a.label}</span></td>
                           <td className="px-4 py-3 text-slate-600">
                             {it.error && <p className="text-red-700">{it.error}</p>}
@@ -281,19 +303,21 @@ export default function Upload() {
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="bg-slate-50 text-xs text-slate-600">
               <tr>
-                <th className="px-4 py-3">Fecha</th><th className="px-4 py-3">Usuario</th><th className="px-4 py-3">Archivo</th>
+                <th className="px-4 py-3">Fecha</th><th className="px-4 py-3">Usuario</th><th className="px-4 py-3">Entidad</th>
+                <th className="px-4 py-3">Archivo</th>
                 <th className="px-4 py-3 text-right">Filas</th><th className="px-4 py-3 text-right">Nuevos</th>
                 <th className="px-4 py-3 text-right">Actualizados</th><th className="px-4 py-3 text-right">Sin cambios</th>
                 <th className="px-4 py-3 text-right">Errores</th>
               </tr>
             </thead>
             <tbody>
-              {cargas === null && <tr><td colSpan={8} className="py-8 text-center text-slate-400">Cargando…</td></tr>}
-              {cargas?.length === 0 && <tr><td colSpan={8} className="py-8 text-center text-slate-400">Todavía no se ha cargado ningún archivo.</td></tr>}
+              {cargas === null && <tr><td colSpan={9} className="py-8 text-center text-slate-400">Cargando…</td></tr>}
+              {cargas?.length === 0 && <tr><td colSpan={9} className="py-8 text-center text-slate-400">Todavía no se ha cargado ningún archivo.</td></tr>}
               {(cargas || []).map((c) => (
                 <tr key={c.id} className="border-t border-slate-100">
                   <td className="whitespace-nowrap px-4 py-3">{formatDateTime(c.fecha, { seconds: false })}</td>
                   <td className="px-4 py-3">{c.usuario || "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{ENTIDADES[c.entidad]?.label || "Check Point"}</td>
                   <td className="max-w-xs truncate px-4 py-3" title={c.nombre_archivo}>{c.nombre_archivo}</td>
                   <td className="px-4 py-3 text-right">{c.filas}</td>
                   <td className="px-4 py-3 text-right">{c.creados}</td>
@@ -310,7 +334,8 @@ export default function Upload() {
       {confirmar && (
         <ConfirmModal title="Aplicar carga" tone="green" icon={UploadIcon} confirmLabel="Aplicar" busy={busy === "aplicar"}
           onClose={() => setConfirmar(false)} onConfirm={aplicar}>
-          <p>Se crearán <b>{r.crear}</b> caso(s) y se actualizarán <b>{r.actualizar}</b> ({r.campos} campo(s)) con los datos de <b>{archivo?.name}</b>.</p>
+          <p>Se crearán <b>{r.crear}</b> caso(s) y se actualizarán <b>{r.actualizar}</b> ({r.campos} campo(s)) con los datos de <b>{archivo?.name}</b>
+            (entidad: <b>{ENTIDADES[entidad].label}</b>, salvo las filas que traen su propia entidad).</p>
           {r.errores + r.omitidas > 0 && <p>{r.errores + r.omitidas} fila(s) con error u omitidas no se cargan.</p>}
           <p>Cada cambio queda registrado en el historial.</p>
         </ConfirmModal>

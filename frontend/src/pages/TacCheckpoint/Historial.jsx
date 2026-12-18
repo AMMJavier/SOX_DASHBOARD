@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, History, Search } from "lucide-react";
 
 import Pagination from "../../components/common/Pagination";
 import ScrollX from "../../components/common/ScrollX";
-import { CAMPOS } from "../../components/TacCheckpoint/campos";
+import { CAMPOS, ENTIDADES } from "../../components/TacCheckpoint/campos";
 import { ErrorBox, EstadoBadge } from "../../components/TacCheckpoint/ui";
 import { getHistorial, getHistorialPorRequerimiento } from "../../services/tacCheckpoint/tacCheckpointApi";
 import { formatDateTime } from "../../utils/dateTime";
@@ -148,6 +148,9 @@ export default function Historial() {
                         <p className="font-semibold text-slate-900">{item.numero_requerimiento || "—"}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                           {item.caso_id ? <span>Caso #{item.caso_id}</span> : null}
+                          {ENTIDADES[item.entidad] && (
+                            <span className={`rounded-full px-2 py-0.5 font-bold ${ENTIDADES[item.entidad].badge}`}>{ENTIDADES[item.entidad].label}</span>
+                          )}
                           {item.estado_actual
                             ? <EstadoBadge estado={item.estado_actual} />
                             : item.eliminado

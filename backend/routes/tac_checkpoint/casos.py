@@ -10,7 +10,7 @@ from database.assets_database import get_assets_db
 from models import Usuario
 from services.tac_checkpoint import evidencias as storage
 from services.tac_checkpoint.repository import (
-    EDITABLE, EVIDENCE_TABLE, SELECT_CASOS, SLA_SQL, TABLE, ValidacionError, build_filters, copia_json,
+    EDITABLE, ENTIDADES, EVIDENCE_TABLE, SELECT_CASOS, SLA_SQL, TABLE, ValidacionError, build_filters, copia_json,
     existe_requerimiento, hoy, log_events, rows, texto_historial, validar,
 )
 
@@ -48,6 +48,7 @@ def listar(
     hasta: Optional[str] = Query(default=None, max_length=10),
     evidencia: Optional[str] = Query(default=None, pattern="^(con|sin)$"),
     severidad: Optional[str] = Query(default=None, pattern="^(CRITICA|ALTA|MEDIA|BAJA|SIN)$"),
+    entidad: Optional[str] = Query(default=None, pattern="^(CHECK_POINT|EBTEL)$"),
     orden: str = Query(default="ingreso_desc", pattern="^(" + "|".join(ORDENES) + ")$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=5000),
@@ -56,7 +57,7 @@ def listar(
     """Matriz de casos con búsqueda, filtros y paginación (page_size hasta 5000 para exportar)."""
     try:
         where, params = build_filters(q=q, estado=estado, solicitante=solicitante, desde=desde, hasta=hasta,
-                                      evidencia=evidencia, severidad=severidad)
+                                      evidencia=evidencia, severidad=severidad, entidad=entidad)
     except ValidacionError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     try:
@@ -97,8 +98,9 @@ def crear(
     """Alta de un caso. Obligatorios: numero_requerimiento y fecha_ingreso (AAAA-MM-DD)."""
     try:
         limpio = validar({k: v for k, v in data.items() if k in EDITABLE}, None, hoy(db))
-        if existe_requerimiento(db, limpio["numero_requerimiento"]):
-            raise HTTPException(status_code=409, detail=f"El requerimiento {limpio['numero_requerimiento']} ya está registrado")
+        if existe_requerimiento(db, limpio["numero_requerimiento"], limpio["entidad"]):
+            raise HTTPException(status_code=409, detail=f"El requerimiento {limpio['numero_requerimiento']} "
+                                                        f"ya está registrado en {ENTIDADES[limpio['entidad']]}")
         campos = [c for c in EDITABLE if c in limpio]
         nuevo_id = db.execute(text(
             f"INSERT INTO {TABLE} ({', '.join(campos)}, creado_por) "
@@ -130,8 +132,10 @@ def editar(
     try:
         actual = _caso(db, caso_id)
         limpio = validar({k: v for k, v in data.items() if k in EDITABLE}, actual, hoy(db))
-        if "numero_requerimiento" in limpio and existe_requerimiento(db, limpio["numero_requerimiento"], caso_id):
-            raise HTTPException(status_code=409, detail=f"El requerimiento {limpio['numero_requerimiento']} ya está registrado")
+        numero = limpio.get("numero_requerimiento") or actual["numero_requerimiento"]
+        entidad = limpio.get("entidad") or actual["entidad"]
+        if ({"numero_requerimiento", "entidad"} & set(limpio)) and existe_requerimiento(db, numero, entidad, caso_id):
+            raise HTTPException(status_code=409, detail=f"El requerimiento {numero} ya está registrado en {ENTIDADES[entidad]}")
         cambios = {c: v for c, v in limpio.items()
                    if texto_historial(c, v) != texto_historial(c, actual.get(c))}
         if not cambios:

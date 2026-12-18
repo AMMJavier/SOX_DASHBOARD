@@ -24,6 +24,10 @@ ESTADO_LABELS = {"SIN_ATENDER": "Sin atender", "EN_ATENCION": "En atención", "C
 
 SEVERIDADES = {"CRITICA": "Crítica", "ALTA": "Alta", "MEDIA": "Media", "BAJA": "Baja"}
 
+# Entidad que atiende el caso. Los casos anteriores a este campo son de Check Point.
+ENTIDADES = {"CHECK_POINT": "Check Point", "EBTEL": "Ebtel"}
+ENTIDAD_DEFECTO = "CHECK_POINT"
+
 # Campos de texto editables y su largo máximo.
 TEXT_LIMITS = {
     "numero_requerimiento": 100, "descripcion": 4000, "solicitante": 200, "comentario": 8000,
@@ -35,16 +39,16 @@ DATE_FIELDS = ("fecha_ingreso", "fecha_finalizacion", "proximo_seguimiento", "fe
 # Fecha y hora (hora local de Ecuador, sin zona).
 DATETIME_FIELDS = ("fecha_apertura", "fecha_primera_respuesta", "fecha_ultima_actualizacion")
 NUMBER_FIELDS = ("compromiso_respuesta_horas", "compromiso_resolucion_dias")
-EDITABLE = ("numero_requerimiento", "asunto", "descripcion", "fecha_ingreso", "fecha_apertura", "severidad",
+EDITABLE = ("entidad", "numero_requerimiento", "asunto", "descripcion", "fecha_ingreso", "fecha_apertura", "severidad",
             "estado", "estado_detalle", "motivo_abierto", "fecha_primera_respuesta", "compromiso_respuesta_horas",
             "fecha_ultima_actualizacion", "acciones_realizadas", "acciones_pendientes", "responsable_siguiente",
             "proximo_seguimiento", "fecha_estimada_solucion", "fecha_finalizacion", "compromiso_resolucion_dias",
             "impacto_operativo", "mitigacion_temporal", "escalamiento", "solicitante", "comentario")
 
 ETIQUETAS = {
-    "numero_requerimiento": "N.º caso", "asunto": "Subject", "descripcion": "Descripción del incidente",
+    "entidad": "Entidad", "numero_requerimiento": "N.º caso", "asunto": "Subject", "descripcion": "Descripción del incidente",
     "fecha_ingreso": "Fecha de ingreso", "fecha_apertura": "Fecha apertura", "severidad": "Severidad",
-    "estado": "Estado del caso", "estado_detalle": "Estado (Check Point)", "motivo_abierto": "Motivo sigue abierto",
+    "estado": "Estado del caso", "estado_detalle": "Estado en la entidad", "motivo_abierto": "Motivo sigue abierto",
     "fecha_primera_respuesta": "Fecha primera respuesta", "compromiso_respuesta_horas": "Compromiso respuesta (h)",
     "fecha_ultima_actualizacion": "Fecha última actualización", "acciones_realizadas": "Acciones realizadas",
     "acciones_pendientes": "Acciones pendientes", "responsable_siguiente": "Responsable siguiente acción",
@@ -77,7 +81,7 @@ CALCULADAS_SQL = f"""
                AS cumplimiento_resolucion,"""
 
 SELECT_CASOS = f"""
-    SELECT c.id, c.numero_requerimiento, c.asunto, c.descripcion, c.fecha_ingreso, c.fecha_apertura,
+    SELECT c.id, c.entidad, c.numero_requerimiento, c.asunto, c.descripcion, c.fecha_ingreso, c.fecha_apertura,
            c.fecha_finalizacion, c.estado, c.estado_detalle, c.severidad, c.motivo_abierto,
            c.fecha_primera_respuesta, c.compromiso_respuesta_horas, c.fecha_ultima_actualizacion,
            c.acciones_realizadas, c.acciones_pendientes, c.responsable_siguiente, c.proximo_seguimiento,
@@ -125,7 +129,8 @@ def hoy(db: Session) -> date:
 # ---------------------------------------------------------------------------
 def build_filters(q: Optional[str] = None, estado: Optional[str] = None, solicitante: Optional[str] = None,
                   desde: Optional[str] = None, hasta: Optional[str] = None,
-                  evidencia: Optional[str] = None, severidad: Optional[str] = None) -> Tuple[str, dict]:
+                  evidencia: Optional[str] = None, severidad: Optional[str] = None,
+                  entidad: Optional[str] = None) -> Tuple[str, dict]:
     """estado acepta SIN_ATENDER, EN_ATENCION, CERRADO o ABIERTOS (todo lo no cerrado)."""
     where, params = "", {}
     if q and q.strip():
@@ -138,6 +143,9 @@ def build_filters(q: Optional[str] = None, estado: Optional[str] = None, solicit
     elif estado in ESTADOS:
         where += " AND c.estado = :estado"
         params["estado"] = estado
+    if entidad in ENTIDADES:
+        where += " AND c.entidad = :entidad"
+        params["entidad"] = entidad
     if severidad == "SIN":
         where += " AND c.severidad IS NULL"
     elif severidad in SEVERIDADES:
@@ -211,6 +219,15 @@ def parse_severidad(value: Any) -> Optional[str]:
     return clave
 
 
+def parse_entidad(value: Any) -> str:
+    clave = str(value or "").strip().upper().replace(" ", "_")
+    if clave in ("CHECKPOINT", "CHECK-POINT"):
+        clave = "CHECK_POINT"
+    if clave not in ENTIDADES:
+        raise ValidacionError("Entidad inválida (Check Point o Ebtel)")
+    return clave
+
+
 def clean_text(field: str, value: Any) -> Optional[str]:
     if value is None:
         return None
@@ -244,6 +261,8 @@ def validar(data: Dict[str, Any], actual: Optional[dict], today: date) -> Dict[s
             limpio[campo] = parse_number(valor, ETIQUETAS[campo])
         elif campo == "severidad":
             limpio[campo] = parse_severidad(valor)
+        elif campo == "entidad":
+            limpio[campo] = parse_entidad(valor)
         elif campo == "estado":
             estado = (str(valor or "").strip().upper()) or None
             if estado not in ESTADOS:
@@ -259,6 +278,8 @@ def validar(data: Dict[str, Any], actual: Optional[dict], today: date) -> Dict[s
         if apertura and apertura.date() != parse_date(limpio["fecha_ingreso"], "Fecha de ingreso"):
             limpio["fecha_apertura"] = None
 
+    if actual is None and not limpio.get("entidad"):
+        limpio["entidad"] = ENTIDAD_DEFECTO
     final = {**(actual or {}), **limpio}
     if not final.get("numero_requerimiento"):
         raise ValidacionError("El número de requerimiento es obligatorio")
@@ -298,9 +319,11 @@ def validar(data: Dict[str, Any], actual: Optional[dict], today: date) -> Dict[s
     return limpio
 
 
-def existe_requerimiento(db: Session, numero: str, excluir_id: Optional[int] = None) -> bool:
-    sql = f"SELECT 1 FROM {TABLE} WHERE LOWER(TRIM(numero_requerimiento)) = LOWER(TRIM(:n))"
-    params: Dict[str, Any] = {"n": numero}
+def existe_requerimiento(db: Session, numero: str, entidad: str, excluir_id: Optional[int] = None) -> bool:
+    """El número de requerimiento no se repite dentro de una misma entidad."""
+    sql = (f"SELECT 1 FROM {TABLE} WHERE entidad = :entidad"
+           " AND LOWER(TRIM(numero_requerimiento)) = LOWER(TRIM(:n))")
+    params: Dict[str, Any] = {"n": numero, "entidad": entidad}
     if excluir_id is not None:
         sql += " AND id <> :id"
         params["id"] = excluir_id
@@ -317,6 +340,8 @@ def texto_historial(campo: str, valor: Any) -> Optional[str]:
         return ESTADO_LABELS.get(valor, valor)
     if campo == "severidad":
         return SEVERIDADES.get(valor, valor)
+    if campo == "entidad":
+        return ENTIDADES.get(valor, valor)
     if campo in DATETIME_FIELDS:
         try:
             momento = parse_datetime(valor, campo)
@@ -355,7 +380,10 @@ def copia_json(caso: dict, evidencias: List[dict]) -> str:
 # ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
-def dashboard(db: Session) -> dict:
+def dashboard(db: Session, entidad: Optional[str] = None) -> dict:
+    """entidad = CHECK_POINT, EBTEL o None (todas)."""
+    f = "c.entidad = :entidad" if entidad in ENTIDADES else "TRUE"
+    p = {"entidad": entidad} if entidad in ENTIDADES else {}
     kpis = rows(db, f"""
         SELECT COUNT(*) AS total,
                COUNT(*) FILTER (WHERE c.estado <> 'CERRADO') AS abiertos,
@@ -367,8 +395,8 @@ def dashboard(db: Session) -> dict:
                MAX({SLA_SQL}) FILTER (WHERE c.estado <> 'CERRADO') AS max_abierto,
                COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM {EVIDENCE_TABLE} e WHERE e.caso_id = c.id))
                    AS sin_evidencia
-          FROM {TABLE} c
-    """)[0]
+          FROM {TABLE} c WHERE {f}
+    """, p)[0]
 
     por_mes = rows(db, f"""
         WITH meses AS (
@@ -377,21 +405,21 @@ def dashboard(db: Session) -> dict:
                                    date_trunc('month', {HOY}::timestamp), interval '1 month') AS m
         )
         SELECT meses.mes,
-               (SELECT COUNT(*) FROM {TABLE} c WHERE to_char(c.fecha_ingreso, 'YYYY-MM') = meses.mes) AS ingresados,
-               (SELECT COUNT(*) FROM {TABLE} c WHERE to_char(c.fecha_finalizacion, 'YYYY-MM') = meses.mes) AS cerrados,
+               (SELECT COUNT(*) FROM {TABLE} c WHERE {f} AND to_char(c.fecha_ingreso, 'YYYY-MM') = meses.mes) AS ingresados,
+               (SELECT COUNT(*) FROM {TABLE} c WHERE {f} AND to_char(c.fecha_finalizacion, 'YYYY-MM') = meses.mes) AS cerrados,
                (SELECT ROUND(AVG(c.fecha_finalizacion - c.fecha_ingreso), 1) FROM {TABLE} c
-                 WHERE to_char(c.fecha_finalizacion, 'YYYY-MM') = meses.mes) AS promedio_atencion
+                 WHERE {f} AND to_char(c.fecha_finalizacion, 'YYYY-MM') = meses.mes) AS promedio_atencion
           FROM meses ORDER BY meses.mes
-    """)
+    """, p)
 
     antiguedad = rows(db, f"""
         SELECT rango, orden, COUNT(*) AS casos FROM (
             SELECT CASE WHEN d <= 7 THEN '0-7 días' WHEN d <= 15 THEN '8-15 días'
                         WHEN d <= 30 THEN '16-30 días' WHEN d <= 60 THEN '31-60 días' ELSE 'Más de 60 días' END AS rango,
                    CASE WHEN d <= 7 THEN 1 WHEN d <= 15 THEN 2 WHEN d <= 30 THEN 3 WHEN d <= 60 THEN 4 ELSE 5 END AS orden
-              FROM (SELECT {SLA_SQL} AS d FROM {TABLE} c WHERE c.estado <> 'CERRADO') x
+              FROM (SELECT {SLA_SQL} AS d FROM {TABLE} c WHERE {f} AND c.estado <> 'CERRADO') x
         ) y GROUP BY rango, orden ORDER BY orden
-    """)
+    """, p)
     rangos = ["0-7 días", "8-15 días", "16-30 días", "31-60 días", "Más de 60 días"]
     conteo = {r["rango"]: r["casos"] for r in antiguedad}
     antiguedad = [{"rango": r, "casos": int(conteo.get(r, 0))} for r in rangos]
@@ -401,12 +429,28 @@ def dashboard(db: Session) -> dict:
                COUNT(*) FILTER (WHERE c.estado <> 'CERRADO') AS abiertos,
                COUNT(*) FILTER (WHERE c.estado = 'CERRADO') AS cerrados,
                COUNT(*) AS total
-          FROM {TABLE} c GROUP BY 1 ORDER BY total DESC, 1 LIMIT 8
-    """)
+          FROM {TABLE} c WHERE {f} GROUP BY 1 ORDER BY total DESC, 1 LIMIT 8
+    """, p)
 
     mas_antiguos = rows(db, SELECT_CASOS + f"""
-         WHERE c.estado <> 'CERRADO' ORDER BY {SLA_SQL} DESC, c.id LIMIT 5
-    """)
+         WHERE {f} AND c.estado <> 'CERRADO' ORDER BY {SLA_SQL} DESC, c.id LIMIT 5
+    """, p)
+
+    # Con todas las entidades, el reparto por entidad (para el reporte segmentado).
+    por_entidad = rows(db, f"""
+        SELECT c.entidad, COUNT(*) AS total,
+               COUNT(*) FILTER (WHERE c.estado = 'SIN_ATENDER') AS sin_atender,
+               COUNT(*) FILTER (WHERE c.estado = 'EN_ATENCION') AS en_atencion,
+               COUNT(*) FILTER (WHERE c.estado = 'CERRADO') AS cerrados,
+               ROUND(AVG({SLA_SQL}) FILTER (WHERE c.estado = 'CERRADO'), 1) AS promedio_atencion,
+               MAX({SLA_SQL}) FILTER (WHERE c.estado <> 'CERRADO') AS max_abierto
+          FROM {TABLE} c WHERE {f} GROUP BY c.entidad
+    """, p)
+    por_entidad_map = {r["entidad"]: r for r in por_entidad}
+    por_entidad = [{"entidad": e, "label": ENTIDADES[e],
+                    **{k: (por_entidad_map.get(e, {}).get(k) or (0 if k not in ("promedio_atencion", "max_abierto") else None))
+                       for k in ("total", "sin_atender", "en_atencion", "cerrados", "promedio_atencion", "max_abierto")}}
+                   for e in ENTIDADES if not p or e == entidad]
 
     return {
         "kpis": {k: (v if v is not None else (0 if k not in ("promedio_atencion", "promedio_abiertos", "max_abierto") else None))
@@ -419,4 +463,6 @@ def dashboard(db: Session) -> dict:
         "antiguedad_abiertos": antiguedad,
         "por_solicitante": por_solicitante,
         "mas_antiguos": mas_antiguos,
+        "por_entidad": por_entidad,
+        "entidad": entidad if entidad in ENTIDADES else None,
     }
