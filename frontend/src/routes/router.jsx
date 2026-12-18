@@ -38,6 +38,7 @@ export default function AppRouter() {
                 "administrador",
                 "desarrollador",
                 "assets_admin",
+                "assets_viewer",
               ]}
             >
               <ModuleSelector />

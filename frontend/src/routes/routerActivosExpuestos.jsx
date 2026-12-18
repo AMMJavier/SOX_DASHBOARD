@@ -9,7 +9,9 @@ import Upload from "../pages/ActivosExpuestos/Upload";
 import Historial from "../pages/ActivosExpuestos/Historial";
 
 // Igual que ACTIVOS_EXPUESTOS_ROLES en backend/auth/dependencies.py
-const ACCESS = ["administrador", "desarrollador"];
+const ACCESS = ["administrador", "desarrollador", "assets_viewer"];
+// assets_viewer solo consulta: la carga de archivos queda fuera.
+const WRITE = ["administrador", "desarrollador"];
 
 export const activosExpuestosRoutes = (
   <Route
@@ -23,7 +25,7 @@ export const activosExpuestosRoutes = (
     <Route index element={<Navigate to="dashboard" replace />} />
     <Route path="dashboard" element={<Dashboard />} />
     <Route path="inventario" element={<Inventario />} />
-    <Route path="upload" element={<Upload />} />
+    <Route path="upload" element={<PrivateRoute allowedRoles={WRITE}><Upload /></PrivateRoute>} />
     <Route path="cves" element={<Cves />} />
     <Route path="historial" element={<Historial />} />
   </Route>

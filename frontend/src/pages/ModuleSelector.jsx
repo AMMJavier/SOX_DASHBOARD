@@ -79,11 +79,13 @@ export default function ModuleSelector() {
 
   const loggedUser = readStoredUser();
   const rol = loggedUser?.rol;
-  // Roles por módulo; assets_admin solo ve Inventario y Casos TAC Checkpoint.
+  // Roles por módulo; assets_admin ve Inventario y Casos TAC Checkpoint;
+  // assets_viewer ve Inventario, Activos expuestos y Casos TAC Checkpoint (solo consulta).
   const MODULE_ROLES = {
     sox: ["administrador", "desarrollador", "gerencial"],
     assets: ["administrador", "assets_admin", "assets_viewer"],
-    tac_checkpoint: ["administrador", "desarrollador", "assets_admin"],
+    activos_expuestos: ["administrador", "desarrollador", "assets_viewer"],
+    tac_checkpoint: ["administrador", "desarrollador", "assets_admin", "assets_viewer"],
   };
   const allowedModules = modules.filter((module) =>
     (MODULE_ROLES[module.id] || ["administrador", "desarrollador"]).includes(rol));

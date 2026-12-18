@@ -4,13 +4,12 @@ import { getCurrentUser } from "../services/authService";
 import { getAccessToken, readStoredUser, updateSessionProfile } from "../services/authSession";
 
 const SOX_ROLES = ["administrador", "gerencial", "desarrollador"];
-// assets_admin entra al portal (Inventario y Casos TAC); assets_viewer va directo a Assets.
-const ASSETS_ROLES = ["assets_viewer"];
+// assets_admin y assets_viewer entran al portal de módulos.
+const PORTAL_ROLES = ["assets_admin", "assets_viewer"];
 
 function homeForRole(rol) {
-  if (ASSETS_ROLES.includes(rol)) return "/assets/dashboard";
   if (rol === "gerencial") return "/SOX/Controls/Control_7/dashboard";
-  if (SOX_ROLES.includes(rol) || rol === "assets_admin") return "/modules";
+  if (SOX_ROLES.includes(rol) || PORTAL_ROLES.includes(rol)) return "/modules";
   return "/login";
 }
 

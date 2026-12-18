@@ -1,4 +1,5 @@
 import { NavLink } from "react-router-dom";
+import { readStoredUser } from "../../services/authSession";
 import { Bug, History, Home, LayoutGrid, Radar, Server, Upload } from "lucide-react";
 
 function MenuItem({ to, icon: Icon, label }) {
@@ -18,6 +19,8 @@ function MenuItem({ to, icon: Icon, label }) {
 }
 
 export default function Sidebar() {
+  // assets_viewer solo consulta: no ve la opción de carga.
+  const soloLectura = readStoredUser()?.rol === "assets_viewer";
   return (
     <aside className="fixed left-0 top-0 hidden h-screen w-64 bg-gradient-to-b from-rose-950 to-rose-900 p-5 text-white lg:block">
       <div className="mb-9 flex items-center gap-3">
@@ -38,7 +41,7 @@ export default function Sidebar() {
         {/* Nombre provisional */}
         <MenuItem to="/activos-expuestos/inventario" icon={Server} label="Inventario" />
         <MenuItem to="/activos-expuestos/cves" icon={Bug} label="CVEs" />
-        <MenuItem to="/activos-expuestos/upload" icon={Upload} label="Upload" />
+        {!soloLectura && <MenuItem to="/activos-expuestos/upload" icon={Upload} label="Upload" />}
 
         <p className="px-2 pt-6 text-xs font-bold text-rose-300">REPORTES</p>
         <MenuItem to="/activos-expuestos/historial" icon={History} label="Historial de cambios" />

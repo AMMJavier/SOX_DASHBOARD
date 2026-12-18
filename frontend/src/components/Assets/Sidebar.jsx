@@ -40,9 +40,6 @@ export default function Sidebar() {
 
   const role = user?.rol;
 
-  // assets_viewer solo tiene Assets; assets_admin también usa el portal (Inventario y TAC).
-  const isAssetsUser = role === "assets_viewer";
-
   const canManageAssets = ["administrador", "assets_admin"].includes(role);
 
   return (
@@ -69,13 +66,11 @@ export default function Sidebar() {
       <nav className="space-y-2">
 
         {/* PORTAL PRINCIPAL */}
-        {!isAssetsUser && (
-          <MenuItem
-            to="/modules"
-            icon={LayoutGrid}
-            label="Portal de módulos"
-          />
-        )}
+        <MenuItem
+          to="/modules"
+          icon={LayoutGrid}
+          label="Portal de módulos"
+        />
 
         {/* DASHBOARD */}
         <MenuItem

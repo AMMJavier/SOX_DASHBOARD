@@ -12,8 +12,11 @@ from auth.session_service import get_valid_session
 SOX_ROLES = frozenset({"administrador", "gerencial", "desarrollador"})
 ASSETS_ROLES = frozenset({"administrador","assets_admin", "assets_viewer", "desarrollador"})
 ADMIN_ROLES = frozenset({"administrador", "assets_admin"})
-ACTIVOS_EXPUESTOS_ROLES = frozenset({"administrador", "desarrollador"})
-TAC_CHECKPOINT_ROLES = frozenset({"administrador", "desarrollador", "assets_admin"})
+ACTIVOS_EXPUESTOS_ROLES = frozenset({"administrador", "desarrollador", "assets_viewer"})
+TAC_CHECKPOINT_ROLES = frozenset({"administrador", "desarrollador", "assets_admin", "assets_viewer"})
+# Roles que en estos módulos solo pueden consultar (GET).
+SOLO_LECTURA_ROLES = frozenset({"assets_viewer"})
+METODOS_LECTURA = frozenset({"GET", "HEAD", "OPTIONS"})
 bearer_scheme = HTTPBearer(auto_error=False)
 
 def _print_session_rejection(db, session_id, username):
@@ -98,13 +101,17 @@ def require_assets_access(request: Request, user: Usuario = Depends(get_current_
     return user
 
 
-def require_activos_expuestos_access(user: Usuario = Depends(get_current_user)) -> Usuario:
+def require_activos_expuestos_access(request: Request, user: Usuario = Depends(get_current_user)) -> Usuario:
     if user.rol not in ACTIVOS_EXPUESTOS_ROLES:
         raise HTTPException(status_code=403, detail="No tiene acceso al módulo Activos expuestos")
+    if user.rol in SOLO_LECTURA_ROLES and request.method not in METODOS_LECTURA:
+        raise HTTPException(status_code=403, detail="Su rol solo permite consultar Activos expuestos")
     return user
 
 
-def require_tac_checkpoint_access(user: Usuario = Depends(get_current_user)) -> Usuario:
+def require_tac_checkpoint_access(request: Request, user: Usuario = Depends(get_current_user)) -> Usuario:
     if user.rol not in TAC_CHECKPOINT_ROLES:
         raise HTTPException(status_code=403, detail="No tiene acceso al módulo Casos TAC Checkpoint")
+    if user.rol in SOLO_LECTURA_ROLES and request.method not in METODOS_LECTURA:
+        raise HTTPException(status_code=403, detail="Su rol solo permite consultar Casos TAC Checkpoint")
     return user
