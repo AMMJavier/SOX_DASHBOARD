@@ -17,6 +17,7 @@ from services.activos_expuestos.cves import (
     CVE_RE, FUENTES_TABLE, TABLE, leer_excel_cves,
 )
 from services.activos_expuestos import cve_autocompletar as auto
+from services.activos_expuestos import cve_gcve as gcve
 from services.activos_expuestos.correlacion import correlacionar
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
 from services.activos_expuestos.repository import rows
@@ -207,6 +208,27 @@ def _url_fuente(url: Optional[str]) -> Optional[str]:
     return url
 
 
+def insertar_cve(db: Session, valores: dict, fuentes: list, usuario: str, comentario: str) -> int:
+    """Inserta un CVE ya validado con el siguiente ID automático (CVE-0NN), sus fuentes y el evento
+    CREACION. No hace commit. La usan el alta manual y el RPA de GCVE."""
+    # El bloqueo evita que dos altas simultáneas tomen el mismo ID.
+    db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
+    valores["id_origen"] = _formato_id(_ultimo_id(db) + 1)
+    campos = [k for k, v in valores.items() if v is not None]
+    nuevo_id = db.execute(text(
+        f"INSERT INTO {TABLE} ({', '.join(campos)}) VALUES ({', '.join(':' + k for k in campos)}) RETURNING id"
+    ), {k: valores[k] for k in campos}).scalar_one()
+    for f in fuentes:
+        db.execute(text(f"""
+            INSERT INTO {FUENTES_TABLE} (cve_id, url, proveedor, fecha_consulta, datos_json)
+            VALUES (:cve_id, :url, :proveedor, :fecha, CAST(:datos AS JSONB)) ON CONFLICT DO NOTHING"""),
+            {"cve_id": nuevo_id, "url": f["url"], "proveedor": f.get("proveedor"),
+             "fecha": f.get("fecha_consulta"), "datos": _json(f.get("datos"))})
+    _audit(db, nuevo_id, usuario, "CREACION", None,
+           {**{k: valores[k] for k in campos}, **({"fuente_url": fuentes[0]["url"]} if fuentes else {})}, comentario)
+    return nuevo_id
+
+
 @router.post("", status_code=201)
 def crear(
     data: Any = Body(...),
@@ -259,22 +281,10 @@ def crear(
     fuente_url = _url_fuente(valores.pop("fuente_url", None))
 
     try:
-        # El bloqueo evita que dos altas simultáneas tomen el mismo ID.
-        db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
-        valores["id_origen"] = _formato_id(_ultimo_id(db) + 1)
-        campos = [k for k, v in valores.items() if v is not None]
-        nuevo_id = db.execute(text(
-            f"INSERT INTO {TABLE} ({', '.join(campos)}) VALUES ({', '.join(':' + k for k in campos)}) RETURNING id"
-        ), {k: valores[k] for k in campos}).scalar_one()
-        if fuente_url:
-            db.execute(text(f"""
-                INSERT INTO {FUENTES_TABLE} (cve_id, url, proveedor, fecha_consulta, datos_json)
-                VALUES (:cve_id, :url, :proveedor, :fecha, CAST(:datos AS JSONB)) ON CONFLICT DO NOTHING"""),
-                {"cve_id": nuevo_id, "url": fuente_url, "proveedor": valores.get("producto_validado"),
-                 "fecha": date.today() if autocompletado else None, "datos": _json(autocompletado)})
-        _audit(db, nuevo_id, current.username, "CREACION", None,
-               {**{k: valores[k] for k in campos}, **({"fuente_url": fuente_url} if fuente_url else {})},
-               "Alta manual desde la web")
+        proveedor = gcve.FUENTE if fuente_url and fuente_url.startswith(gcve.url_gcve("")) else valores.get("producto_validado")
+        fuentes = [{"url": fuente_url, "proveedor": proveedor,
+                    "fecha_consulta": date.today() if autocompletado else None, "datos": autocompletado}] if fuente_url else []
+        nuevo_id = insertar_cve(db, valores, fuentes, current.username, "Alta manual desde la web")
         correlacion = _correlacionar_inventario(db, nuevo_id, valores, current.username)
         db.commit()
         item = _fila(db, nuevo_id)
@@ -395,6 +405,139 @@ def autocompletar(
         "titulo": titulo or None,
         "cve_codigo": codigo,
         "cves_en_pagina": encontrados[:30],
+        "campos": campos,
+        "origen": origen,
+        "avisos": avisos,
+    }
+
+
+@router.get("/gcve/{codigo}")
+def desde_gcve(
+    codigo: str,
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Datos de un CVE leídos de db.gcve.eu (Vulnerability-Lookup) para llenar «Nuevo CVE».
+    Las versiones afectadas salen del inventario. No guarda nada."""
+    codigo = codigo.strip().upper()
+    if not CVE_RE.match(codigo):
+        raise HTTPException(status_code=422, detail="El código debe tener el formato CVE-AAAA-NNNN")
+    try:
+        reg = gcve.consultar(codigo)
+    except gcve.GcveError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if reg is None:
+        raise HTTPException(status_code=404, detail=f"{codigo} no está publicado en db.gcve.eu (revise el código o complete a mano).")
+
+    titulo, descripcion = gcve.titulo_y_descripcion(reg)
+    cvss, criticidad, version_cvss = gcve.severidad(reg)
+    pub = gcve.publicado(reg)
+    url = gcve.url_gcve(codigo)
+    campos = {"cve_codigo": codigo, "fuente_url": url}
+    if titulo:
+        campos["nombre_alerta"] = titulo
+    if criticidad:
+        campos["criticidad"] = criticidad
+    if cvss is not None:
+        campos["cvss"] = cvss
+    avisos = []
+
+    # Producto: el de la lista de productos reconocidos (con los nombres extra que se hayan agregado
+    # en la búsqueda automática); si hay varios, el que más equipos tiene en el inventario.
+    try:
+        from .cves_rpa import _config, _extra
+        extras = {p: _extra(c.get("alias_extra")) for p, c in _config(db).items()}
+    except SQLAlchemyError:
+        db.rollback()
+        extras = {}
+    encontrados = gcve.productos_de(reg, {p: extras.get(p, []) for p in gcve.ALIAS})
+    afectados = (reg.get("containers", {}).get("cna", {}) or {}).get("affected") or []
+    filas, producto, entradas, mejor = [], None, [], -1
+    try:
+        for prod, ents in encontrados.items():
+            f = rows(db, f"""
+                SELECT equipo, aplicacion, version FROM {INVENTARIO_TABLE}
+                WHERE aplicacion ~* :patron AND version IS NOT NULL LIMIT 5000""",
+                {"patron": auto.patron_inventario(auto.clave_producto(prod))})
+            n = len({(r.get("equipo") or "").lower() for r, _ in auto.versiones_del_producto(f, prod)})
+            if n > mejor:
+                producto, entradas, filas, mejor = prod, ents, f, n
+    except SQLAlchemyError as exc:
+        raise _db_error(exc)
+    if producto is None and afectados:
+        # Producto fuera de la lista: el nombre del paquete o, si no hay, el producto tal como lo publica
+        # el fabricante. Si es un producto conocido con otro nombre, igual se buscan sus versiones.
+        def _nombre(x):  # «virt:rhel/libvirt» -> «libvirt»
+            return str(x.get("packageName") or x.get("product") or "").split("/")[-1].strip()
+
+        a = next((x for x in afectados if x.get("versions")), afectados[0])
+        nombre = _nombre(a)
+        # Todas las plataformas del mismo paquete (RHEL 8, 9, 10...), no solo la primera.
+        entradas = [x for x in afectados if _nombre(x).lower() == nombre.lower()] or [a]
+        conocido = auto.producto_en_texto(nombre, "") if nombre else None
+        producto = conocido or nombre or None
+        if conocido:
+            try:
+                filas = rows(db, f"""
+                    SELECT equipo, aplicacion, version FROM {INVENTARIO_TABLE}
+                    WHERE aplicacion ~* :patron AND version IS NOT NULL LIMIT 5000""",
+                    {"patron": auto.patron_inventario(auto.clave_producto(conocido))})
+            except SQLAlchemyError as exc:
+                raise _db_error(exc)
+            encontrados = {conocido: entradas}
+        elif producto:
+            # Producto que no está en la lista: se busca en el inventario por su nombre completo.
+            try:
+                filas = rows(db, f"""
+                    SELECT equipo, aplicacion, version FROM {INVENTARIO_TABLE}
+                    WHERE aplicacion ILIKE :nombre AND version IS NOT NULL LIMIT 5000""",
+                    {"nombre": "%" + producto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"})
+            except SQLAlchemyError as exc:
+                raise _db_error(exc)
+            avisos.append(f"«{producto}» no está entre los productos reconocidos del inventario; "
+                          "revise Producto y Versiones afectadas.")
+    if len(encontrados) > 1:
+        avisos.append(f"El CVE afecta a varios productos del inventario ({', '.join(encontrados)}); se usó {producto}.")
+
+    if producto:
+        rs = gcve.rangos(entradas)
+        trama, corregida = gcve.texto_rangos(producto, rs, gcve.sin_correccion(entradas))
+        campos["producto_validado"] = producto
+        campos["servicio_afectado"] = f"Aplicaciones y servidores que utilizan {producto}"
+        if trama:
+            campos["trama_version_afectada"] = trama
+        if corregida:
+            campos["version_corregida"] = corregida
+        # Las versiones de paquetes de una distribución (rpm de Red Hat) no se comparan con el inventario:
+        # dependen de la versión del sistema operativo de cada equipo.
+        campos["versiones_afectadas"] = auto.versiones_observadas(filas, producto, [r for r in rs if r["hasta"] and not r.get("plataforma")])
+        if any(r.get("plataforma") for r in rs):
+            avisos.append("Las versiones corregidas son paquetes de la distribución (p. ej. Red Hat); "
+                          "compárelas con el paquete instalado según el sistema operativo de cada equipo.")
+    else:
+        avisos.append("GCVE todavía no publica el producto afectado; complete Producto a mano.")
+    for k, nombre in (("trama_version_afectada", "la trama de versión afectada"), ("version_corregida", "la versión corregida")):
+        if producto and k not in campos:
+            avisos.append(f"GCVE no indica {nombre}; complétela a mano si la conoce.")
+
+    try:
+        ya = rows(db, f"SELECT id_origen FROM {TABLE} WHERE UPPER(cve_codigo) = :c", {"c": codigo})
+    except SQLAlchemyError as exc:
+        raise _db_error(exc)
+    if ya:
+        avisos.insert(0, f"{codigo} ya está registrado en la plataforma ({', '.join(str(r['id_origen']) for r in ya)}).")
+
+    origen = {k: "GCVE" for k in campos}
+    if "versiones_afectadas" in campos:
+        origen["versiones_afectadas"] = "inventario"
+    return {
+        "url": url,
+        "titulo": titulo or None,
+        "descripcion": descripcion or None,
+        "publicado": pub.isoformat() if pub else None,
+        "cvss_version": version_cvss,
+        "cve_codigo": codigo,
+        "ya_existe": [r["id_origen"] for r in ya],
         "campos": campos,
         "origen": origen,
         "avisos": avisos,

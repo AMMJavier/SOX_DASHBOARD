@@ -69,6 +69,12 @@ esperadas = {
     ("GET", "/activos-expuestos/cves"),
     ("POST", "/activos-expuestos/cves"),
     ("POST", "/activos-expuestos/cves/autocompletar"),
+    ("POST", "/activos-expuestos/cves/correlacionar"),
+    ("GET", "/activos-expuestos/cves/gcve/{codigo}"),
+    ("GET", "/activos-expuestos/cves-rpa/estado"),
+    ("POST", "/activos-expuestos/cves-rpa/ejecutar"),
+    ("GET", "/activos-expuestos/cves-rpa/ejecuciones/{ejecucion_id}"),
+    ("PATCH", "/activos-expuestos/cves-rpa/productos"),
     ("GET", "/activos-expuestos/cves/{cve_id}"),
     ("PATCH", "/activos-expuestos/cves/{cve_id}"),
     ("POST", "/activos-expuestos/cves/{cve_id}/estado"),
@@ -157,6 +163,15 @@ if db is not None:
             ok(f"GET /cves/{{id}} -> {len(d['activos'])} activos, {len(d['fuentes'])} fuentes, {len(d['auditoria'])} eventos")
     except Exception as exc:  # noqa: BLE001
         falla(f"GET /cves (¿se ejecutó activos_expuestos_cves_schema.sql?): {exc!r}")
+    try:
+        from routes.activos_expuestos import cves_rpa
+
+        e = cves_rpa.estado(db=db)
+        vig = [p["producto"] for p in e["productos"] if p["activo"] and p["equipos"]]
+        ok(f"GET /cves-rpa/estado -> programado {e['programacion']}, próxima búsqueda desde {e['proximo_desde']}, "
+           f"{len(e['ultimas'])} ejecuciones, {len(vig)} productos vigilados con equipos ({', '.join(vig)})")
+    except Exception as exc:  # noqa: BLE001
+        falla(f"GET /cves-rpa/estado (¿se ejecutó activos_expuestos_cves_rpa.sql?): {exc!r}")
     finally:
         db.rollback()
         db.close()
@@ -358,6 +373,17 @@ try:
     (ok if [a["confianza"] for a in _auto("ZZ-VERIF-PHP")] == ["POR_VALIDAR"] else falla)("edición de versión recalcula (pasa a Por validar)")
     inventario.eliminar(fila_id=fila_php["item"]["id"], db=tdb, current=user)
     (ok if not _auto("ZZ-VERIF-PHP") else falla)("eliminar la aplicación retira el vínculo automático")
+    # Botón «Correlacionar con el inventario»: solo la vista previa (no guarda).
+    v = cves_routes.correlacionar_todo(simular=True, db=tdb, current=user)
+    (ok if "nuevos" in v and "sin_producto" in v else falla)(
+        f"vista previa de «Correlacionar con el inventario» -> {v['cves_revisados']} CVEs revisados, "
+        f"{v['nuevos']} vínculo(s) por agregar en {v['cves_con_cambios']} CVE(s), {len(v['sin_producto'])} sin producto reconocible")
+    # RPA GCVE: búsqueda en vista previa contra db.gcve.eu (comprueba la salida a internet; no crea CVEs).
+    from routes.activos_expuestos import cves_rpa
+    v = cves_rpa.ejecutar(tdb, "verificacion_script", "MANUAL", simular=True)
+    (ok if v["estado"] == "OK" else falla)(
+        f"RPA GCVE vista previa -> {v['revisados']} CVEs publicados leídos desde {v['desde']}, {v['coincidencias']} coinciden con el inventario"
+        if v["estado"] == "OK" else f"RPA GCVE: {v['error']} (el servidor necesita salida a internet hacia db.gcve.eu)")
     previo = cves_routes._ultimo_id(tdb)
     r = cves_routes.crear(data={"nombre_alerta": "Prueba 4", "servicio_afectado": "Servicio 4"}, db=tdb, current=user)
     (ok if cves_routes._numero_id(r["item"]["id_origen"]) == previo + 1 else falla)(

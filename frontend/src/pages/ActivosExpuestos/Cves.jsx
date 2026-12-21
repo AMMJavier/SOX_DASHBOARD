@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Eye, FileSpreadsheet, GitCompareArrows, Plus, RefreshCw } from "lucide-react";
+import { Bot, Eye, FileSpreadsheet, GitCompareArrows, Plus, RefreshCw } from "lucide-react";
 
 import CorrelacionarCves from "../../components/ActivosExpuestos/CorrelacionarCves";
 import CveDrawer from "../../components/ActivosExpuestos/CveDrawer";
 import ImportarCves from "../../components/ActivosExpuestos/ImportarCves";
 import NuevoCve from "../../components/ActivosExpuestos/NuevoCve";
+import RpaGcve from "../../components/ActivosExpuestos/RpaGcve";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "../../components/ActivosExpuestos/cveEstados";
 import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
 import Pagination from "../../components/common/Pagination";
@@ -37,6 +38,7 @@ export default function Cves() {
   const [importing, setImporting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [correlacionando, setCorrelacionando] = useState(false);
+  const [rpa, setRpa] = useState(false);
   const [correlacion, setCorrelacion] = useState(null); // resumen de la última alta manual
   // El detalle abierto va en la URL (?detalle=ID) para que «Regresar al CVE» desde el inventario vuelva aquí.
   const selected = Number(searchParams.get("detalle")) || null;
@@ -109,6 +111,11 @@ export default function Cves() {
             title="Cruza todos los CVEs con todo el inventario (primero muestra una vista previa)"
             className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700 hover:bg-violet-50">
             <GitCompareArrows size={17} /> Correlacionar con el inventario
+          </button>
+          <button type="button" onClick={() => setRpa(true)}
+            title="CVEs nuevos de db.gcve.eu que coinciden con el inventario"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            <Bot size={17} /> Búsqueda automática (GCVE)
           </button>
           <button type="button" onClick={load} disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
@@ -223,6 +230,7 @@ export default function Cves() {
       {selected && <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged} />}
       {importing && <ImportarCves onClose={() => setImporting(false)} onImported={load} />}
       {correlacionando && <CorrelacionarCves onClose={() => setCorrelacionando(false)} onDone={load} />}
+      {rpa && <RpaGcve onClose={() => { setRpa(false); load(); }} onCreated={load} />}
       {creating && (
         <NuevoCve
           onClose={() => setCreating(false)}

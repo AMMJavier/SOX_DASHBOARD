@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Plus, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Plus, Search, X } from "lucide-react";
 
-import { autocompletarCve, createCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { consultarCveGcve, createCve } from "../../services/activosExpuestos/activosExpuestosApi";
 import { ESTADOS_CVE } from "./cveEstados";
 
 const CRITICIDADES = ["Crítica", "Alta", "Media", "Baja"];
@@ -17,18 +17,16 @@ const CAMPOS_TEXTO = [
   ["observacion", "Observación"],
 ];
 
-// La URL llena siempre estos campos (es lo que se pidió); severidad y CVSS solo si están vacíos.
-const SIEMPRE = ["producto_validado", "trama_version_afectada", "versiones_afectadas", "version_corregida"];
-const SI_VACIO = ["cve_codigo", "criticidad", "cvss"];
-
 const VACIO = {
-  fuente_url: "", cve_codigo: "", nombre_alerta: "", servicio_afectado: "", producto_validado: "",
+  cve_codigo: "", nombre_alerta: "", servicio_afectado: "", producto_validado: "",
   criticidad: "", cvss: "", estado: "PENDIENTE", responsable_tecnico: "", duenio_aplicacion: "",
   ...Object.fromEntries(CAMPOS_TEXTO.map(([k]) => [k, ""])),
 };
 
-const ORIGEN_TEXTO = { NVD: "de NVD", "página": "de la página", inventario: "del inventario" };
-const URL_RE = /^https?:\/\/\S+$/i;
+const ORIGEN_TEXTO = { GCVE: "de GCVE", inventario: "del inventario" };
+const CVE_RE = /^CVE-\d{4}-\d{4,}$/;
+// Todos los CVEs se consultan en Vulnerability-Lookup; la fuente del CVE es siempre su página ahí.
+const GCVE_URL = "https://db.gcve.eu/vuln/";
 
 /** Alta manual de un CVE nuevo (a medida que salen), sin pasar por el Excel. El ID es automático. */
 export default function NuevoCve({ onClose, onCreated }) {
@@ -36,9 +34,10 @@ export default function NuevoCve({ onClose, onCreated }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [buscando, setBuscando] = useState(false);
-  const [sugerido, setSugerido] = useState(null); // respuesta de /autocompletar
-  const [origen, setOrigen] = useState({}); // campo -> "NVD" | "página" | "inventario"
-  const ultimaUrl = useRef("");
+  const [sugerido, setSugerido] = useState(null); // respuesta de /cves/gcve/{codigo}
+  const [origen, setOrigen] = useState({}); // campo -> "GCVE" | "inventario"
+  const ultimoCodigo = useRef("");
+  const enCurso = useRef(""); // evita doble consulta: salir del campo + clic en «Buscar en GCVE»
   const formRef = useRef(form);
   formRef.current = form;
 
@@ -55,57 +54,56 @@ export default function NuevoCve({ onClose, onCreated }) {
     setOrigen((o) => (o[k] ? Object.fromEntries(Object.entries(o).filter(([c]) => c !== k)) : o));
   };
 
-  const autocompletar = async () => {
-    const url = form.fuente_url.trim();
-    if (!URL_RE.test(url)) {
-      setError("Escriba una URL que empiece con http:// o https://");
-      return;
-    }
+  // Código CVE -> db.gcve.eu (Vulnerability-Lookup). Llena los campos vacíos o que ya se habían
+  // llenado solos con otro código; lo escrito a mano no se pisa.
+  const buscarGcve = async () => {
     const codigo = form.cve_codigo.trim().toUpperCase();
-    if (codigo && !/^CVE-\d{4}-\d{4,}$/.test(codigo)) {
-      setError("El código debe tener el formato CVE-AAAA-NNNN (ej.: CVE-2024-4577).");
+    if (!CVE_RE.test(codigo)) {
+      setError("El código debe tener el formato CVE-AAAA-NNNN (ej.: CVE-2026-123633).");
       return;
     }
+    if (enCurso.current === codigo) return;
+    enCurso.current = codigo;
     setError("");
     setBuscando(true);
-    ultimaUrl.current = `${url}|${codigo}`;
+    ultimoCodigo.current = codigo;
     try {
-      const r = await autocompletarCve(url, codigo);
-      // Se decide con el formulario tal como está al llegar la respuesta.
+      const r = await consultarCveGcve(codigo);
       const actual = formRef.current;
       const valores = {};
       const nuevos = {};
+      // Lo que se llenó solo con un código anterior y este CVE no trae, se vacía.
+      Object.keys(origen).forEach((k) => { if (!(k in r.campos)) valores[k] = ""; });
       Object.entries(r.campos).forEach(([k, v]) => {
-        if (v == null || v === "") return;
-        if (SIEMPRE.includes(k) || (SI_VACIO.includes(k) && !String(actual[k]).trim())) {
+        if (v == null || v === "" || !(k in actual)) return;
+        if (!String(actual[k]).trim() || origen[k] || k === "cve_codigo") {
           valores[k] = String(v);
           nuevos[k] = r.origen[k];
         }
       });
       setForm((f) => ({ ...f, ...valores }));
-      setOrigen((o) => ({ ...o, ...nuevos }));
+      setOrigen(nuevos);
       setSugerido(r);
     } catch (err) {
       setError(err.message);
       setSugerido(null);
     } finally {
+      enCurso.current = "";
       setBuscando(false);
     }
   };
 
-  // Al salir del campo URL se autocompleta solo, si la URL (o el código) cambió.
-  const alSalirDeUrl = () => {
-    const url = form.fuente_url.trim();
-    const clave = `${url}|${form.cve_codigo.trim().toUpperCase()}`;
-    if (URL_RE.test(url) && clave !== ultimaUrl.current && !buscando) autocompletar();
+  const alSalirDeCodigo = () => {
+    const codigo = form.cve_codigo.trim().toUpperCase();
+    if (CVE_RE.test(codigo) && codigo !== ultimoCodigo.current && !buscando) buscarGcve();
   };
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     const codigo = form.cve_codigo.trim().toUpperCase();
-    if (codigo && !/^CVE-\d{4}-\d{4,}$/.test(codigo)) {
-      setError("El código debe tener el formato CVE-AAAA-NNNN (ej.: CVE-2024-4577).");
+    if (codigo && !CVE_RE.test(codigo)) {
+      setError("El código debe tener el formato CVE-AAAA-NNNN (ej.: CVE-2026-123633).");
       return;
     }
     if (!codigo && !form.nombre_alerta.trim()) {
@@ -116,15 +114,15 @@ export default function NuevoCve({ onClose, onCreated }) {
       setError("Servicio afectado es obligatorio.");
       return;
     }
-    if (form.fuente_url.trim() && !URL_RE.test(form.fuente_url.trim())) {
-      setError("La URL de la fuente debe empezar con http:// o https://");
-      return;
-    }
     const body = Object.fromEntries(Object.entries({ ...form, cve_codigo: codigo }).filter(([, v]) => String(v).trim() !== ""));
-    // Queda guardado en la fuente del CVE qué se sugirió y de dónde (para auditoría).
-    if (sugerido && body.fuente_url) {
-      body.autocompletado = { url: sugerido.url, titulo: sugerido.titulo, cve_codigo: sugerido.cve_codigo,
-        campos: sugerido.campos, origen: sugerido.origen, avisos: sugerido.avisos };
+    // La fuente es la página del CVE en GCVE; si se consultó, queda guardado qué se trajo (auditoría).
+    if (codigo) {
+      body.fuente_url = GCVE_URL + codigo;
+      if (sugerido?.cve_codigo === codigo) {
+        body.autocompletado = { fuente: "gcve", url: sugerido.url, titulo: sugerido.titulo, cve_codigo: codigo,
+          descripcion: sugerido.descripcion, publicado: sugerido.publicado,
+          campos: sugerido.campos, origen: sugerido.origen, avisos: sugerido.avisos };
+      }
     }
     setSaving(true);
     try {
@@ -173,40 +171,42 @@ export default function NuevoCve({ onClose, onCreated }) {
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3 sm:col-span-2">
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-600">URL de la fuente (aviso del fabricante o boletín de seguridad)</span>
+              {label("cve_codigo", "Código CVE")}
               <div className="flex gap-2">
-                <input value={form.fuente_url} onChange={set("fuente_url")} onBlur={alSalirDeUrl} disabled={bloqueado} type="url"
-                  placeholder="https://aws.amazon.com/security/security-bulletins/2026-143-aws/" className={inputCls} />
-                <button type="button" onClick={autocompletar} disabled={bloqueado || !form.fuente_url.trim()}
+                <input value={form.cve_codigo} onChange={set("cve_codigo")} onBlur={alSalirDeCodigo}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); buscarGcve(); } }}
+                  disabled={bloqueado} placeholder="CVE-2026-123633" className={inputCls} />
+                <button type="button" onClick={buscarGcve} disabled={bloqueado || !form.cve_codigo.trim()}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50">
-                  <Sparkles size={15} /> {buscando ? "Consultando…" : "Autocompletar"}
+                  <Search size={15} /> {buscando ? "Buscando…" : "Buscar en GCVE"}
                 </button>
               </div>
             </label>
             <p className="text-[11px] text-slate-500">
-              Llena Producto, Trama de versión afectada, Versión corregida (del aviso o de NVD si hay código CVE) y
-              Versiones afectadas (las que tienen los equipos del inventario). Revise los valores antes de guardar.
+              Se busca en <a href={GCVE_URL} target="_blank" rel="noreferrer" className="font-semibold text-violet-700 underline">db.gcve.eu/vuln</a> y
+              se llenan solos nombre, producto, servicio, severidad, CVSS, trama y versión corregida; las versiones
+              afectadas salen del inventario. Revise los valores antes de guardar.
             </p>
             {sugerido && (
               <div className="space-y-1 text-xs text-slate-600">
-                {sugerido.titulo && <p>Página: <span className="font-semibold">{sugerido.titulo}</span></p>}
-                {Object.keys(sugerido.campos).length === 0 && <p className="font-semibold text-amber-700">No se pudo sugerir ningún campo.</p>}
+                <p>
+                  <a href={sugerido.url} target="_blank" rel="noreferrer" className="font-semibold text-violet-700 underline">{sugerido.cve_codigo}</a>
+                  {sugerido.titulo && <>: <span className="font-semibold">{sugerido.titulo}</span></>}
+                  {sugerido.publicado && <span className="text-slate-400"> · publicado {sugerido.publicado.slice(0, 10)}</span>}
+                </p>
+                {sugerido.descripcion && <p className="line-clamp-3 text-slate-500" title={sugerido.descripcion}>{sugerido.descripcion}</p>}
                 {sugerido.avisos.map((a) => (
                   <p key={a} className="flex items-start gap-1 text-amber-700"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{a}</p>
                 ))}
               </div>
             )}
           </div>
-          <label className="space-y-1">
-            {label("cve_codigo", "Código CVE")}
-            <input value={form.cve_codigo} onChange={set("cve_codigo")} onBlur={alSalirDeUrl} disabled={bloqueado} placeholder="CVE-2024-4577" className={inputCls} />
-          </label>
-          <label className="space-y-1">
+          <label className="space-y-1 sm:col-span-2">
             {label("producto_validado", "Producto")}
             <input value={form.producto_validado} onChange={set("producto_validado")} disabled={bloqueado} placeholder="Ej.: PHP" className={inputCls} />
           </label>
           <label className="space-y-1 sm:col-span-2">
-            {label("nombre_alerta", "Nombre de la alerta (si no tiene CVE)")}
+            {label("nombre_alerta", "Nombre de la alerta")}
             <input value={form.nombre_alerta} onChange={set("nombre_alerta")} disabled={bloqueado} className={inputCls} />
           </label>
           <label className="space-y-1 sm:col-span-2">

@@ -40,6 +40,8 @@ PRODUCTOS = {
     "log4j": "Apache Log4j", "struts": "Apache Struts", "iis": "Microsoft IIS", "exchange": "Microsoft Exchange",
     "sharepoint": "Microsoft SharePoint", "mysql": "MySQL", "postgresql": "PostgreSQL", "redis": "Redis",
     "kernel": "Linux kernel", "samba": "Samba", "bind": "BIND",
+    # Nombre completo, para reconocer «Apache HTTP Server» escrito en el campo Producto del CVE.
+    "apache http server": "Apache HTTP Server",
 }
 
 
@@ -325,6 +327,11 @@ def rangos_desde_trama(texto: Optional[str]) -> List[dict]:
     Se usa el texto guardado (y no lo que mandó el navegador) para decidir qué equipos están en rango."""
     rangos = []
     for parte in re.split(r"[;\n]", texto or ""):
+        # Paquetes de una distribución («anteriores a 11.10.0-12.el10_2 (Red Hat Enterprise Linux 10)»,
+        # «RHEL 8: afectado, sin corrección publicada»): dependen del sistema operativo de cada equipo,
+        # no se comparan con la versión del inventario.
+        if re.search(r"\(.*\)\s*$|sin corrección publicada|\.el\d", parte, re.IGNORECASE):
+            continue
         m = re.search(rf"({_VERSION})\s*(?:–|—|-|to|hasta)\s*antes de\s*({_VERSION})", parte, re.IGNORECASE)
         if m:
             rangos.append({"desde": m.group(1), "hasta": m.group(2), "hasta_incluye": False})

@@ -104,6 +104,9 @@ export const createCve = (values) => request("/cves", jsonBody("POST", values));
 export const autocompletarCve = (url, cveCodigo) =>
   request("/cves/autocompletar", jsonBody("POST", { url, cve_codigo: cveCodigo || null }));
 
+/** GET /activos-expuestos/cves/gcve/{codigo} — datos del CVE en db.gcve.eu para llenar «Nuevo CVE» (no guarda). */
+export const consultarCveGcve = (codigo) => request(`/cves/gcve/${encodeURIComponent(codigo)}`);
+
 /** GET /activos-expuestos/cves/{id} — detalle con activos, fuentes y auditoría. */
 export const getCve = (id) => request(`/cves/${id}`);
 
@@ -127,3 +130,10 @@ export function importarCves(file, { simular = false } = {}) {
  *  guardar=false devuelve la vista previa sin escribir nada. */
 export const correlacionarCves = ({ guardar = false } = {}) =>
   request(`/cves/correlacionar?simular=${guardar ? "false" : "true"}`, { method: "POST" });
+
+/** RPA de CVEs desde GCVE (db.gcve.eu): estado, búsqueda (vista previa o real), ejecuciones y productos. */
+export const getRpaCves = () => request("/cves-rpa/estado");
+export const ejecutarRpaCves = ({ guardar = false } = {}) =>
+  request(`/cves-rpa/ejecutar?simular=${guardar ? "false" : "true"}`, { method: "POST" });
+export const getEjecucionRpaCves = (id) => request(`/cves-rpa/ejecuciones/${id}`);
+export const configurarProductoRpa = (body) => request("/cves-rpa/productos", jsonBody("PATCH", body));

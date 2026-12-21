@@ -78,3 +78,10 @@ def start_reminder_scheduler():
     reminder_scheduler.start()
     # Respuestas a correos con código (formatos.json): revisión del buzón cada N minutos.
     reply_service.start()
+    # Activos expuestos: búsqueda diaria de CVEs nuevos en GCVE (si el módulo cargó).
+    if activos_expuestos_router is not None:
+        try:
+            from routes.activos_expuestos.cves_rpa import iniciar_programacion
+            iniciar_programacion()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[activos-expuestos/cves-rpa] no se pudo programar: {exc!r}")
