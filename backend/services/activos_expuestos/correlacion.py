@@ -4,7 +4,7 @@ Se ejecuta cada vez que entra o cambia algo:
 - CVEs: alta manual, edición de producto o trama, importación del Excel.
 - Inventario: carga por Excel, alta, edición o eliminación de una aplicación, edición del equipo.
 
-Para cada CVE con un producto reconocible se buscan los equipos que lo tienen y se guardan como
+Para cada CVE con producto (uno de la lista o, si no, su nombre tal cual) se buscan los equipos que lo tienen y se guardan como
 activos con fuente «Inventario (automático)»: EN_RANGO si la versión cae en la trama afectada,
 POR_VALIDAR si no se puede asegurar. La aplicabilidad de cada activo queda PENDIENTE (la confirma
 el analista). Nunca se tocan los activos que vinieron del Excel de seguimiento ni los ya revisados.
@@ -57,17 +57,18 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
 
     inventario: Dict[str, List[dict]] = {}  # un solo recorrido del inventario por producto
     for c in cves:
-        producto = auto.producto_en_texto(c.get("producto_validado") or "", "")
+        producto, conocido = auto.producto_correlacionable(c.get("producto_validado"))
         if not producto:
             resumen["sin_producto"].append({"cve_id": c["id"], "id_origen": c.get("id_origen"),
                                             "cve": c.get("cve_codigo") or c.get("nombre_alerta"),
                                             "producto_validado": c.get("producto_validado")})
             continue
         if producto not in inventario:
+            # Producto de la lista: por su patrón; otro (libvirt...): por su nombre, como «Buscar en GCVE».
+            condicion, params = auto.filtro_inventario(producto, conocido)
             inventario[producto] = rows(db, f"""
                 SELECT equipo, ip_principal, aplicacion, version FROM {INVENTARIO_TABLE}
-                WHERE aplicacion ~* :patron AND version IS NOT NULL LIMIT 5000""",
-                {"patron": auto.patron_inventario(auto.clave_producto(producto))})
+                WHERE {condicion} AND version IS NOT NULL LIMIT 5000""", params)
         calculados = auto.activos_desde_inventario(inventario[producto], producto,
                                                    auto.rangos_desde_trama(c.get("trama_version_afectada")))
         if claves is not None:

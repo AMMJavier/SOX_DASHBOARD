@@ -85,6 +85,13 @@ export function uploadArchivo(file, { simular = false } = {}) {
 /** GET /activos-expuestos/historial — un renglón por equipo con su último movimiento. */
 export const getHistorial = (filters = {}) => request(`/historial${buildQuery(filters)}`);
 
+/** GET /activos-expuestos/historial/cves — un renglón por CVE (vigente o eliminado) con su último movimiento. */
+export const getHistorialCves = (filters = {}) => request(`/historial/cves${buildQuery(filters)}`);
+
+/** GET /activos-expuestos/historial/cves/detalle — todos los movimientos de un CVE. */
+export const getHistorialCve = (cveId, filters = {}) =>
+  request(`/historial/cves/detalle${buildQuery({ ...filters, cve_id: cveId })}`);
+
 /** GET /activos-expuestos/historial/detalle — todos los movimientos de un equipo. */
 export const getHistorialEquipo = (equipo, filters = {}) =>
   request(`/historial/detalle${buildQuery({ ...filters, equipo })}`);
@@ -112,6 +119,9 @@ export const getCve = (id) => request(`/cves/${id}`);
 
 /** PATCH /activos-expuestos/cves/{id} — textos editables; version = actualizado_en mostrado. */
 export const updateCve = (id, changes, version) => request(`/cves/${id}`, jsonBody("PATCH", { ...changes, version }));
+
+/** DELETE /activos-expuestos/cves/{id} — elimina el CVE (motivo obligatorio); su historial se conserva. */
+export const deleteCve = (id, motivo) => request(`/cves/${id}`, jsonBody("DELETE", { motivo }));
 
 /** POST /activos-expuestos/cves/{id}/estado — estado, comentario (motivo), evidencia si es mitigado. */
 export const cambiarEstadoCve = (id, body) => request(`/cves/${id}/estado`, jsonBody("POST", body));

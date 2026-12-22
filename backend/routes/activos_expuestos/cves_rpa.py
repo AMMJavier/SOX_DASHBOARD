@@ -220,7 +220,8 @@ def programacion() -> dict:
         assert 0 <= hh < 24 and 0 <= mm < 60
     except Exception:  # noqa: BLE001
         hh, mm, hora = 7, 0, "07:00"
-    activo = os.getenv("AE_CVE_RPA_ACTIVO", "true").strip().lower() != "false"
+    # Apagada por defecto (por ahora la búsqueda automática está oculta); se enciende con AE_CVE_RPA_ACTIVO=true.
+    activo = os.getenv("AE_CVE_RPA_ACTIVO", "false").strip().lower() == "true"
     return {"activo": activo, "hora": f"{hh:02d}:{mm:02d}", "hh": hh, "mm": mm}
 
 
@@ -266,7 +267,7 @@ def iniciar_programacion() -> None:
     """Arranca el hilo diario una sola vez por proceso (se llama al iniciar la API)."""
     global _iniciado
     if not programacion()["activo"]:
-        print("[activos-expuestos/cves-rpa] ejecución programada apagada (AE_CVE_RPA_ACTIVO=false)")
+        print("[activos-expuestos/cves-rpa] ejecución programada apagada (se enciende con AE_CVE_RPA_ACTIVO=true)")
         return
     with _hilo_lock:
         if _iniciado:

@@ -279,6 +279,31 @@ def patron_inventario(clave: str) -> str:
     return rf"^{re.escape(clave)}[0-9]*([-_.][a-z0-9.+]+)*([[:space:]]+[0-9].*)?$"
 
 
+# Textos de «Producto» que no son un nombre de producto (marcadores o listas de varios productos).
+_NO_ES_NOMBRE = re.compile(r"revisar|pendiente|identificar|no identificad|varios|[,;\n()]", re.IGNORECASE)
+
+
+def producto_correlacionable(texto: Optional[str]) -> Tuple[Optional[str], bool]:
+    """(producto, conocido). Un producto de la lista se reconoce aunque esté dentro de un texto más largo;
+    uno que no está en la lista (libvirt, Apigee...) se usa tal cual si parece un nombre.
+    Así la correlación al guardar encuentra los mismos equipos que mostró «Buscar en GCVE»."""
+    conocido = producto_en_texto(texto or "", "")
+    if conocido:
+        return conocido, True
+    nombre = re.sub(r"\s+", " ", texto or "").strip()
+    if 3 <= len(nombre) <= 60 and not _NO_ES_NOMBRE.search(nombre):
+        return nombre, False
+    return None, False
+
+
+def filtro_inventario(producto: str, conocido: bool) -> Tuple[str, dict]:
+    """Condición SQL sobre la columna aplicacion del inventario y sus parámetros."""
+    if conocido:
+        return "aplicacion ~* :patron", {"patron": patron_inventario(clave_producto(producto))}
+    esc = producto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "aplicacion ILIKE :nombre", {"nombre": f"%{esc}%"}
+
+
 def versiones_del_producto(filas: List[dict], producto: str) -> List[Tuple[dict, str]]:
     """(fila del inventario, versión) del producto, sin librerías que solo comparten el nombre.
 

@@ -14,6 +14,11 @@ import { getCves } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
 import ScrollX from "../../components/common/ScrollX";
 
+// Ocultos por ahora (la lógica sigue en el backend): la búsqueda automática en db.gcve.eu y el botón
+// de correlación masiva. Un CVE nuevo (manual o por Excel) se correlaciona solo con el inventario.
+const MOSTRAR_BUSQUEDA_AUTOMATICA = false;
+const MOSTRAR_CORRELACION_MASIVA = false;
+
 const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "producto"];
 const PAGE_SIZE = 25;
 const COLUMNS = [
@@ -40,6 +45,7 @@ export default function Cves() {
   const [correlacionando, setCorrelacionando] = useState(false);
   const [rpa, setRpa] = useState(false);
   const [correlacion, setCorrelacion] = useState(null); // resumen de la última alta manual
+  const [eliminado, setEliminado] = useState(null); // último CVE eliminado (aviso)
   // El detalle abierto va en la URL (?detalle=ID) para que «Regresar al CVE» desde el inventario vuelva aquí.
   const selected = Number(searchParams.get("detalle")) || null;
   const setSelected = (id) => setSearchParams((current) => {
@@ -107,16 +113,20 @@ export default function Cves() {
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <FileSpreadsheet size={17} /> Importar Excel
           </button>
+          {MOSTRAR_CORRELACION_MASIVA && (
           <button type="button" onClick={() => setCorrelacionando(true)}
             title="Cruza todos los CVEs con todo el inventario (primero muestra una vista previa)"
             className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700 hover:bg-violet-50">
             <GitCompareArrows size={17} /> Correlacionar con el inventario
           </button>
+          )}
+          {MOSTRAR_BUSQUEDA_AUTOMATICA && (
           <button type="button" onClick={() => setRpa(true)}
             title="CVEs nuevos de db.gcve.eu que coinciden con el inventario"
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
             <Bot size={17} /> Búsqueda automática (GCVE)
           </button>
+          )}
           <button type="button" onClick={load} disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
             <RefreshCw size={17} className={loading ? "animate-spin" : ""} /> Actualizar
@@ -165,6 +175,15 @@ export default function Cves() {
       <p className="text-sm text-slate-500">{data ? `${data.total} registro(s)` : ""}</p>
 
       {/* Alto limitado a la pantalla: la barra horizontal queda siempre a la vista, no al final de la página. */}
+      {eliminado && (
+        <div role="status" className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <p>
+            Se eliminó <b>{eliminado.id_origen}{eliminado.cve_codigo ? ` · ${eliminado.cve_codigo}` : ""}</b> con {eliminado.equipos} equipo(s)
+            relacionado(s). Su historial queda en Historial de cambios › CVEs.
+          </p>
+          <button type="button" onClick={() => setEliminado(null)} className="shrink-0 text-xs font-semibold underline">Cerrar</button>
+        </div>
+      )}
       {correlacion && (
         <div role="status" className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-sm ${
           correlacion.equipos ? "border-violet-200 bg-violet-50 text-violet-900" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
@@ -227,7 +246,10 @@ export default function Cves() {
       </ScrollX>
       <Pagination currentPage={page} totalPages={totalPages} onPageChange={(p) => updateParams({ page: String(p) })} />
 
-      {selected && <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged} />}
+      {selected && (
+        <CveDrawer cveId={selected} onClose={() => { setSelected(null); load(); }} onChanged={onChanged}
+          onDeleted={(r) => { setSelected(null); setEliminado(r); load(); }} />
+      )}
       {importing && <ImportarCves onClose={() => setImporting(false)} onImported={load} />}
       {correlacionando && <CorrelacionarCves onClose={() => setCorrelacionando(false)} onDone={load} />}
       {rpa && <RpaGcve onClose={() => { setRpa(false); load(); }} onCreated={load} />}

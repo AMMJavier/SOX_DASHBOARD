@@ -13,7 +13,7 @@ from database.assets_database import get_assets_db
 from models import Usuario
 from services.activos_expuestos.archivo_reader import ArchivoError
 from services.activos_expuestos.cves import (
-    ACTIVOS_TABLE, APLICABILIDADES, AUDIT_TABLE, CORRELACIONES, EDITABLES, ESTADOS, ESTADOS_CON_EVIDENCIA,
+    ACTIVOS_TABLE, APLICABILIDADES, ARCHIVO_TABLE, AUDIT_TABLE, CORRELACIONES, EVENTOS_HISTORIAL, EVENTOS_REGISTRO, EDITABLES, ESTADOS, ESTADOS_CON_EVIDENCIA,
     CVE_RE, FUENTES_TABLE, TABLE, leer_excel_cves,
 )
 from services.activos_expuestos import cve_autocompletar as auto
@@ -191,9 +191,19 @@ def _numero_id(id_origen: Optional[str]) -> int:
     return int(m.group(1)) if m else 0
 
 
+def hay_archivo(db: Session) -> bool:
+    """¿Existe la tabla del historial de CVEs eliminados? (activos_expuestos_cves_eliminacion.sql)"""
+    r = rows(db, "SELECT to_regclass(:t) IS NOT NULL AS ok", {"t": ARCHIVO_TABLE})
+    return bool(r and r[0]["ok"])
+
+
 def _ultimo_id(db: Session) -> int:
-    return max((_numero_id(r["id_origen"]) for r in rows(
-        db, f"SELECT id_origen FROM {TABLE} WHERE id_origen ~* '^CVE-[0-9]{{1,6}}$'")), default=0)
+    """Mayor número de ID usado, contando los CVEs eliminados: un ID no se vuelve a asignar."""
+    sql = f"SELECT id_origen FROM {TABLE} WHERE id_origen ~* '^CVE-[0-9]{{1,6}}$'"
+    if hay_archivo(db):
+        sql += (f" UNION ALL SELECT id_origen FROM {ARCHIVO_TABLE}"
+                " WHERE evento = 'ELIMINACION' AND id_origen ~* '^CVE-[0-9]{1,6}$'")
+    return max((_numero_id(r["id_origen"]) for r in rows(db, sql)), default=0)
 
 
 def _formato_id(n: int) -> str:
@@ -298,10 +308,10 @@ def crear(
 
 def _correlacionar_inventario(db, cve_id: int, valores: dict, usuario: str) -> dict:
     """Resumen de la correlación automática para el alta manual (lo muestra la lista al guardar)."""
-    producto = auto.producto_en_texto(valores.get("producto_validado") or "", "")
+    producto, _ = auto.producto_correlacionable(valores.get("producto_validado"))
     if not producto:
         return {"producto": None, "equipos": 0, "en_rango": 0, "por_validar": 0,
-                "aviso": "No se correlacionó con el inventario: el producto no está escrito o no se reconoce."}
+                "aviso": "No se correlacionó con el inventario: escriba en Producto el nombre de un solo producto."}
     r = correlacionar(db, usuario, "Alta del CVE", cve_ids=[cve_id])
     resumen = {"producto": producto, "equipos": r["nuevos"], "en_rango": r["en_rango"], "por_validar": r["por_validar"]}
     if not r["nuevos"]:
@@ -487,11 +497,11 @@ def desde_gcve(
             encontrados = {conocido: entradas}
         elif producto:
             # Producto que no está en la lista: se busca en el inventario por su nombre completo.
+            condicion, params = auto.filtro_inventario(producto, False)
             try:
                 filas = rows(db, f"""
                     SELECT equipo, aplicacion, version FROM {INVENTARIO_TABLE}
-                    WHERE aplicacion ILIKE :nombre AND version IS NOT NULL LIMIT 5000""",
-                    {"nombre": "%" + producto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"})
+                    WHERE {condicion} AND version IS NOT NULL LIMIT 5000""", params)
             except SQLAlchemyError as exc:
                 raise _db_error(exc)
             avisos.append(f"«{producto}» no está entre los productos reconocidos del inventario; "
@@ -563,9 +573,15 @@ def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
         for a in activos:
             a["en_inventario"] = a["equipo_inventario"] is not None
         fuentes = rows(db, f"SELECT id, url, proveedor, fecha_consulta FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
+        # Historial: solo cambios sobre el CVE ya registrado; el alta se informa aparte (registro).
         auditoria = rows(db, f"""
             SELECT id, usuario, evento, anterior, nuevo, comentario, fecha FROM {AUDIT_TABLE}
-            WHERE cve_id = :id ORDER BY fecha DESC, id DESC LIMIT 300""", {"id": cve_id})
+            WHERE cve_id = :id AND evento = ANY(:eventos) ORDER BY fecha DESC, id DESC LIMIT 300""",
+            {"id": cve_id, "eventos": list(EVENTOS_HISTORIAL)})
+        registro = rows(db, f"""
+            SELECT usuario, evento, fecha, nuevo->>'archivo' AS archivo FROM {AUDIT_TABLE}
+            WHERE cve_id = :id AND evento = ANY(:eventos) ORDER BY fecha, id LIMIT 1""",
+            {"id": cve_id, "eventos": list(EVENTOS_REGISTRO)})
         mismos = rows(db, f"""
             SELECT id, id_origen, producto_validado, servicio_afectado FROM {TABLE}
             WHERE cve_codigo = :cve AND id <> :id ORDER BY id_origen""", {"cve": fila["cve_codigo"], "id": cve_id}) if fila["cve_codigo"] else []
@@ -573,7 +589,8 @@ def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
         raise _db_error(exc)
     fila["cvss"] = float(fila["cvss"]) if fila["cvss"] is not None else None
     fila["activos"] = int(fila["activos"])
-    return {"item": fila, "activos": activos, "fuentes": fuentes, "auditoria": auditoria, "mismo_cve": mismos}
+    return {"item": fila, "activos": activos, "fuentes": fuentes, "auditoria": auditoria,
+            "registro": registro[0] if registro else None, "mismo_cve": mismos}
 
 
 @router.patch("/{cve_id}")
@@ -621,6 +638,65 @@ def editar(
         db.rollback()
         raise _db_error(exc)
     return {"item": item, "actualizado": True, "campos": list(cambios), "correlacion": correlacion}
+
+
+@router.delete("/{cve_id}")
+def eliminar(
+    cve_id: int,
+    data: Any = Body(...),
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Elimina el CVE con sus equipos relacionados y sus fuentes. Antes se archiva su historial y un
+    evento ELIMINACION con la fila completa, para que siga en Historial de cambios › CVEs.
+    Cuerpo: {"motivo": "..."} (obligatorio)."""
+    motivo = data.get("motivo") if isinstance(data, dict) else None
+    if not isinstance(motivo, str) or len(motivo.strip()) < 5:
+        raise HTTPException(status_code=422, detail="Escriba el motivo de la eliminación (mínimo 5 caracteres).")
+    motivo = motivo.strip()[:1000]
+    try:
+        if not hay_archivo(db):
+            raise HTTPException(status_code=503, detail=(
+                "Falta ejecutar activos_expuestos_cves_eliminacion.sql: sin esa tabla el historial del CVE "
+                "se perdería, por eso no se elimina."))
+        encontrada = rows(db, f"SELECT * FROM {TABLE} WHERE id = :id FOR UPDATE", {"id": cve_id})
+        if not encontrada:
+            raise HTTPException(status_code=404, detail="Registro no encontrado")
+        fila = encontrada[0]
+        activos = rows(db, f"""
+            SELECT equipo, ip, producto_detectado, version_detectada, aplicabilidad, confianza, fuente_deteccion
+            FROM {ACTIVOS_TABLE} WHERE cve_id = :id ORDER BY equipo""", {"id": cve_id})
+        fuentes = rows(db, f"SELECT url, proveedor FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
+        ident = {"id": cve_id, "id_origen": fila.get("id_origen"), "cve_codigo": fila.get("cve_codigo"),
+                 "nombre_alerta": fila.get("nombre_alerta")}
+        # 1) Su historial pasa al archivo (la tabla de auditoría se borra en cascada con el CVE).
+        db.execute(text(f"""
+            INSERT INTO {ARCHIVO_TABLE} (auditoria_id, cve_id, id_origen, cve_codigo, nombre_alerta, usuario,
+                                         evento, anterior, nuevo, comentario, fecha)
+            SELECT a.id, a.cve_id, :id_origen, :cve_codigo, :nombre_alerta, a.usuario, a.evento, a.anterior,
+                   a.nuevo, a.comentario, a.fecha
+            FROM {AUDIT_TABLE} a WHERE a.cve_id = :id"""), ident)
+        # 2) La eliminación, con la fila completa, sus equipos y sus fuentes.
+        anterior = {k: v for k, v in fila.items() if k != "id"}
+        anterior["equipos_relacionados"] = activos
+        anterior["fuentes"] = fuentes
+        db.execute(text(f"""
+            INSERT INTO {ARCHIVO_TABLE} (auditoria_id, cve_id, id_origen, cve_codigo, nombre_alerta, usuario,
+                                         evento, anterior, nuevo, comentario, fecha)
+            VALUES (NULL, :id, :id_origen, :cve_codigo, :nombre_alerta, :usuario, 'ELIMINACION',
+                    CAST(:anterior AS JSONB), NULL, :comentario, NOW())"""),
+            {**ident, "usuario": current.username, "anterior": _json(anterior), "comentario": motivo})
+        # 3) El CVE (sus equipos, fuentes y auditoría se van en cascada).
+        db.execute(text(f"DELETE FROM {TABLE} WHERE id = :id"), {"id": cve_id})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _db_error(exc)
+    return {"eliminado": True, "id_origen": fila.get("id_origen"), "cve_codigo": fila.get("cve_codigo"),
+            "equipos": len(activos)}
 
 
 @router.post("/{cve_id}/estado")

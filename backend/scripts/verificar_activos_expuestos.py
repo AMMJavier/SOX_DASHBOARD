@@ -66,6 +66,8 @@ esperadas = {
     ("POST", "/activos-expuestos/cargas"),
     ("GET", "/activos-expuestos/historial"),
     ("GET", "/activos-expuestos/historial/detalle"),
+    ("GET", "/activos-expuestos/historial/cves"),
+    ("GET", "/activos-expuestos/historial/cves/detalle"),
     ("GET", "/activos-expuestos/cves"),
     ("POST", "/activos-expuestos/cves"),
     ("POST", "/activos-expuestos/cves/autocompletar"),
@@ -77,6 +79,7 @@ esperadas = {
     ("PATCH", "/activos-expuestos/cves-rpa/productos"),
     ("GET", "/activos-expuestos/cves/{cve_id}"),
     ("PATCH", "/activos-expuestos/cves/{cve_id}"),
+    ("DELETE", "/activos-expuestos/cves/{cve_id}"),
     ("POST", "/activos-expuestos/cves/{cve_id}/estado"),
     ("POST", "/activos-expuestos/cves/{cve_id}/correlacion"),
     ("POST", "/activos-expuestos/cves/importar"),
@@ -150,6 +153,19 @@ if db is not None:
             ok(f"GET /historial/detalle -> {len(d['items'])} movimientos de {r['items'][0]['equipo']}")
     except Exception as exc:  # noqa: BLE001
         falla(f"GET /historial (¿se ejecutó el SQL de aplicaciones_expuestas_historial?): {exc!r}")
+    try:
+        filtros = dict(q=None, evento=None, usuario=None, fecha_inicio=None, fecha_fin=None)
+        r = historial.resumen_por_cve(**filtros, page=1, page_size=5, db=db)
+        ok(f"GET /historial/cves -> {r['total']} CVEs, {r['eventos']} movimientos, {r['eliminados']} eliminado(s)")
+        if r["items"]:
+            d = historial.detalle_cve(cve_id=r["items"][0]["cve_id"], **filtros, db=db)
+            ok(f"GET /historial/cves/detalle -> {len(d['items'])} movimientos de {r['items'][0]['id_origen']}")
+        from sqlalchemy import text as _sql
+        archivo = db.execute(_sql("SELECT to_regclass('expuestos_cve_auditoria_archivo') IS NOT NULL")).scalar()
+        (ok if archivo else falla)("tabla expuestos_cve_auditoria_archivo creada (Eliminar CVE)" if archivo else
+                                   "falta ejecutar sql/postgres/activos_expuestos_cves_eliminacion.sql (Eliminar CVE)")
+    except Exception as exc:  # noqa: BLE001
+        falla(f"GET /historial/cves: {exc!r}")
     try:
         from routes.activos_expuestos import cves as cves_routes
 

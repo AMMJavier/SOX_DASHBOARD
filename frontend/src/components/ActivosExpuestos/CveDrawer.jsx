@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, Trash2, X } from "lucide-react";
 
-import { cambiarEstadoCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { cambiarEstadoCve, deleteCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { readStoredUser } from "../../services/authSession";
 import { formatDateTime } from "../../utils/dateTime";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
 import { textoCorrelacion } from "./correlacionTexto";
@@ -46,11 +47,11 @@ const SHORT_FIELDS = new Set(["criticidad", "exposicion", "responsable_tecnico",
 // Marcar como mitigado (verde o amarillo) exige evidencia; el backend lo valida igual.
 const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
 
-const EVENTOS = {
+export const EVENTOS = {
   IMPORTACION: "Importación", CREACION: "Alta manual", CORRELACION_AUTOMATICA: "Correlación con el inventario", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
-  CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
+  ELIMINACION: "Eliminación", CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
 };
-const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
+export const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
 
 function Section({ title, children, right }) {
   return (
@@ -73,14 +74,29 @@ function Dato({ label, value, wide }) {
   );
 }
 
-function JsonCambios({ value }) {
+// Listas (equipos relacionados, fuentes de un CVE eliminado) en una línea legible.
+const textoValor = (v) => {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "sí" : "no";
+  if (Array.isArray(v)) {
+    if (!v.length) return "ninguno";
+    const nombres = v.map((x) => (x && typeof x === "object" ? x.equipo ?? x.url ?? JSON.stringify(x) : String(x)));
+    return `${v.length}: ${nombres.slice(0, 30).join(", ")}${v.length > 30 ? "…" : ""}`;
+  }
+  if (typeof v === "object") return JSON.stringify(v);
+  return ESTADOS_CVE[v]?.label ?? String(v);
+};
+
+/** Campos de un evento del historial. ocultarVacios: no muestra los campos sin valor. */
+export function JsonCambios({ value, ocultarVacios = false }) {
   if (!value || typeof value !== "object") return <span className="text-slate-400">—</span>;
+  const entradas = Object.entries(value).filter(([, v]) => !ocultarVacios || (v !== null && v !== ""));
   return (
     <dl className="grid grid-cols-[auto,1fr] gap-x-2 text-xs">
-      {Object.entries(value).map(([k, v]) => (
+      {entradas.map(([k, v]) => (
         <Fragment key={k}>
           <dt className="font-semibold text-slate-600">{k.replaceAll("_", " ")}</dt>
-          <dd className="break-words text-slate-700">{v === null ? "—" : typeof v === "boolean" ? (v ? "sí" : "no") : ESTADOS_CVE[v]?.label ?? String(v)}</dd>
+          <dd className="break-words text-slate-700">{textoValor(v)}</dd>
         </Fragment>
       ))}
     </dl>
@@ -88,7 +104,11 @@ function JsonCambios({ value }) {
 }
 
 /** Panel lateral «Ver detalle» de una fila de CVE. onChanged(item) actualiza la fila en la tabla. */
-export default function CveDrawer({ cveId, onClose, onChanged }) {
+export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
+  // assets_viewer solo consulta: no ve la opción de eliminar (el backend también lo rechaza).
+  const soloLectura = readStoredUser()?.rol === "assets_viewer";
+  const [borrar, setBorrar] = useState(null); // null | { motivo }
+  const [confirmar, setConfirmar] = useState(false); // ventana «¿Eliminar…?»
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -109,10 +129,15 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !busy) onClose(); };
+    // Escape cierra primero la ventana de confirmación; si no está abierta, el panel.
+    const onKey = (e) => {
+      if (e.key !== "Escape" || busy) return;
+      if (confirmar) setConfirmar(false);
+      else onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  }, [busy, confirmar, onClose]);
 
   const item = data?.item;
 
@@ -149,6 +174,26 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
     const ok = await run("editar", () => updateCve(item.id, changes, item.actualizado_en),
       (r) => `Cambios guardados. ${r?.correlacion ? textoCorrelacion(r.correlacion) : ""}`.trim());
     if (ok) setEditing(false);
+  };
+
+  const eliminar = async () => {
+    const motivo = (borrar?.motivo ?? "").trim();
+    if (motivo.length < 5) {
+      setError("Escriba el motivo de la eliminación (mínimo 5 caracteres).");
+      return;
+    }
+    setBusy("eliminar");
+    setError("");
+    setNotice("");
+    try {
+      const r = await deleteCve(item.id, motivo);
+      setConfirmar(false);
+      onDeleted?.(r);
+    } catch (err) {
+      setConfirmar(false);
+      setError(err.message);
+      setBusy("");
+    }
   };
 
   const saveVerif = async (e) => {
@@ -402,8 +447,55 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
               )}
             </Section>
 
-            <Section title="Historial">
-              {data.auditoria.length === 0 ? <p className="text-sm text-slate-500">Sin movimientos.</p> : (
+            {!soloLectura && (
+              <Section title="Eliminar CVE">
+                {borrar === null ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-slate-500">
+                      Quita el CVE de la plataforma junto con su correlación con los equipos y sus fuentes. Los equipos del
+                      inventario no se modifican. Su historial se conserva en Historial de cambios › CVEs.
+                    </p>
+                    <button type="button" onClick={() => { setBorrar({ motivo: "" }); setNotice(""); setError(""); }} disabled={!!busy}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+                      <Trash2 size={14} /> Eliminar CVE
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                    <p className="text-sm text-red-800">
+                      Se eliminará <b>{item.id_origen}{item.cve_codigo ? ` · ${item.cve_codigo}` : ""}</b> con sus{" "}
+                      su correlación con <b>{data.activos.length} equipo(s)</b> y {data.fuentes.length} fuente(s) (el inventario no cambia). No se puede deshacer;
+                      el historial queda guardado y el ID {item.id_origen} no se vuelve a asignar.
+                    </p>
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-red-800">Motivo de la eliminación *</span>
+                      <textarea rows={2} value={borrar.motivo} disabled={!!busy} autoFocus
+                        onChange={(e) => setBorrar({ motivo: e.target.value })}
+                        placeholder="Ej.: registrado por error, duplicado de CVE-012…" className={inputCls} />
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setBorrar(null)} disabled={!!busy}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 disabled:opacity-50">Cancelar</button>
+                      <button type="button" onClick={() => { setError(""); setConfirmar(true); }} disabled={!!busy || borrar.motivo.trim().length < 5}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                        <Trash2 size={14} /> Eliminar definitivamente
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </Section>
+            )}
+
+            <Section title="Historial de cambios">
+              {/* El alta no es un cambio: se informa en una línea, sin «antes / después». */}
+              {data.registro && (
+                <p className="mb-2 text-xs text-slate-500">
+                  {data.registro.evento === "IMPORTACION" ? "Cargado desde Excel" : "Registrado en la plataforma"}
+                  {" "}el {formatDateTime(data.registro.fecha)} por {data.registro.usuario ?? "—"}
+                  {data.registro.archivo ? ` (${data.registro.archivo})` : ""}.
+                </p>
+              )}
+              {data.auditoria.length === 0 ? <p className="text-sm text-slate-500">Sin cambios desde su registro.</p> : (
                 <ol className="space-y-2">
                   {data.auditoria.map((a) => (
                     <li key={a.id} className="rounded-xl border border-slate-100 p-3">
@@ -425,6 +517,43 @@ export default function CveDrawer({ cveId, onClose, onChanged }) {
           </>
         )}
       </aside>
+
+      {/* Ventana de confirmación: encima del panel; clic fuera o Escape la cierran sin eliminar. */}
+      {confirmar && item && borrar && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={(e) => { e.stopPropagation(); if (!busy) setConfirmar(false); }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="confirmar-eliminar-titulo" aria-describedby="confirmar-eliminar-texto"
+            onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="rounded-full bg-red-100 p-2 text-red-600"><AlertTriangle size={22} /></div>
+              <div className="min-w-0">
+                <h3 id="confirmar-eliminar-titulo" className="text-lg font-bold text-slate-900">¿Eliminar {item.id_origen}?</h3>
+                <p className="break-words text-sm font-medium text-slate-600">{item.cve_codigo ?? item.nombre_alerta}</p>
+              </div>
+            </div>
+            <div id="confirmar-eliminar-texto" className="mt-4 space-y-2 text-sm text-slate-700">
+              <p>
+                Se quitará el CVE con su correlación con <b>{data.activos.length} equipo(s)</b> y {data.fuentes.length} fuente(s).
+                Los equipos del inventario no se modifican.
+              </p>
+              <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+                <span className="font-semibold">Motivo:</span> <span className="whitespace-pre-line break-words">{borrar.motivo.trim()}</span>
+              </p>
+              <p className="font-semibold text-red-700">Esta acción no se puede deshacer.</p>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setConfirmar(false)} disabled={!!busy}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                Cancelar
+              </button>
+              <button type="button" onClick={eliminar} disabled={!!busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                <Trash2 size={16} /> {busy === "eliminar" ? "Eliminando…" : "Sí, eliminar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

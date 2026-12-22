@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Filter, History, RefreshCw, Search,
 } from "lucide-react";
@@ -6,6 +7,7 @@ import {
 import { getHistorial, getHistorialEquipo } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
 import ScrollX from "../../components/common/ScrollX";
+import HistorialCves from "../../components/ActivosExpuestos/HistorialCves";
 
 const PAGE_SIZE = 20;
 const INITIAL_FILTERS = { q: "", operacion: "", usuario: "", fecha_inicio: "", fecha_fin: "" };
@@ -54,7 +56,7 @@ function Valor({ value, tone }) {
   );
 }
 
-export default function Historial() {
+function HistorialInventario() {
   const [filters, setFilters] = useState({ ...INITIAL_FILTERS });
   const [applied, setApplied] = useState({ ...INITIAL_FILTERS });
   const [page, setPage] = useState(1);
@@ -117,29 +119,21 @@ export default function Historial() {
   const update = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
 
   return (
-    <div className="space-y-6 pb-10">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold text-rose-600">Activos expuestos</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Historial de cambios</h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Un renglón por equipo. Despliega un equipo para ver sus cargas, altas, ediciones y eliminaciones.
-          </p>
-        </div>
-        <button type="button" onClick={() => { resetDetails(); setRefreshKey((v) => v + 1); }} disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
-          <RefreshCw size={17} className={loading ? "animate-spin" : ""} /> Actualizar
-        </button>
-      </div>
-
+    <div className="space-y-6">
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="rounded-xl bg-rose-100 p-3 text-rose-700"><History size={24} /></div>
-          <div>
-            <p className="text-sm text-slate-500">Equipos con movimientos</p>
-            <p className="text-3xl font-bold text-slate-900">{Number(data?.total ?? 0).toLocaleString("es-EC")}</p>
-            <p className="text-xs text-slate-400">{Number(data?.eventos ?? 0).toLocaleString("es-EC")} movimientos registrados con los filtros actuales.</p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="rounded-xl bg-rose-100 p-3 text-rose-700"><History size={24} /></div>
+            <div>
+              <p className="text-sm text-slate-500">Equipos con movimientos</p>
+              <p className="text-3xl font-bold text-slate-900">{Number(data?.total ?? 0).toLocaleString("es-EC")}</p>
+              <p className="text-xs text-slate-400">{Number(data?.eventos ?? 0).toLocaleString("es-EC")} movimientos registrados con los filtros actuales.</p>
+            </div>
           </div>
+          <button type="button" onClick={() => { resetDetails(); setRefreshKey((v) => v + 1); }} disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
+            <RefreshCw size={17} className={loading ? "animate-spin" : ""} /> Actualizar
+          </button>
         </div>
       </div>
 
@@ -299,6 +293,37 @@ export default function Historial() {
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+const VISTAS = {
+  inventario: { label: "Inventario", texto: "Un renglón por equipo. Despliega un equipo para ver sus cargas, altas, ediciones y eliminaciones." },
+  cves: { label: "CVEs", texto: "Un renglón por CVE modificado en la plataforma, incluidos los eliminados. Despliega un CVE para ver sus ediciones, cambios de estado, revisiones de correlación y eliminación. El alta de un CVE (manual o por Excel) no es un cambio y no aparece aquí." },
+};
+
+/** Historial de cambios separado en Inventario y CVEs (la pestaña queda en la URL: ?vista=cves). */
+export default function Historial() {
+  const [params, setParams] = useSearchParams();
+  const vista = params.get("vista") === "cves" ? "cves" : "inventario";
+  return (
+    <div className="space-y-6 pb-10">
+      <div>
+        <p className="text-sm font-semibold text-rose-600">Activos expuestos</p>
+        <h1 className="mt-1 text-3xl font-bold text-slate-900">Historial de cambios</h1>
+        <p className="mt-2 text-sm text-slate-500">{VISTAS[vista].texto}</p>
+      </div>
+      <div role="tablist" aria-label="Historial" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+        {Object.entries(VISTAS).map(([k, v]) => (
+          <button key={k} type="button" role="tab" aria-selected={vista === k}
+            onClick={() => setParams(k === "inventario" ? {} : { vista: k }, { replace: true })}
+            className={`rounded-lg px-5 py-2 text-sm font-semibold transition ${
+              vista === k ? "bg-rose-600 text-white shadow" : "text-slate-600 hover:bg-rose-50"}`}>
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {vista === "cves" ? <HistorialCves /> : <HistorialInventario />}
     </div>
   );
 }
