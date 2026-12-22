@@ -58,7 +58,7 @@ const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
 
 export const EVENTOS = {
   IMPORTACION: "Importación", CREACION: "Alta manual", CORRELACION_AUTOMATICA: "Correlación con el inventario", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
-  ELIMINACION: "Eliminación", CORRELACION: "Revisión de correlación", SINCRONIZACION: "Estado sincronizado con el Excel", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
+  ELIMINACION: "Eliminación", CORRELACION: "Revisión de correlación", SINCRONIZACION: "Actualizado desde archivo", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
 };
 export const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
 
@@ -391,8 +391,9 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
                 <div className="overflow-x-auto">
                   {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
                     <p className="mb-2 text-xs text-slate-500">
-                      Los marcados «Inventario (automático)» se compararon con las versiones afectadas del CVE. «Afectado» y
-                      «No afectado» salen de lo que publica el fabricante; «Por confirmar» es cuando esa información no alcanza.
+                      Los marcados «Inventario (automático)» se compararon con las versiones afectadas del CVE. «Afectado»:
+                      su versión está entre las afectadas o es más antigua que ellas. «No afectado»: ya tiene la corrección o el
+                      fabricante lo descarta. «Por confirmar»: la información publicada no alcanza para decidir.
                     </p>
                   )}
                   {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (

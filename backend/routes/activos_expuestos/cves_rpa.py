@@ -109,7 +109,7 @@ def _valores(reg: dict, producto: str, entradas: List[dict], filas: List[dict]) 
         "impacto": deducir_impacto(titulo, descripcion, gcve.cwes(reg), gcve.vector_cvss(reg)),
         "estado": "PENDIENTE",
         "trama_version_afectada": trama or None,
-        "versiones_afectadas": auto.versiones_observadas(filas, producto, [r for r in rs if r["hasta"] and not r.get("plataforma")]),
+        "versiones_afectadas": auto.versiones_observadas(filas, producto, auto.rangos_desde_trama(trama)),
         "version_corregida": corregida or None,
         "fecha_deteccion": pub.date() if pub else date.today(),
     }
@@ -185,6 +185,7 @@ def ejecutar(db, usuario: str, origen: str, simular: bool, ahora: Optional[datet
                     fila["accion"] = "CREADO"
                     fila["id_origen"] = valores["id_origen"]
                     resumen["creados"] += 1
+                    existentes.add(cve)  # otro producto del mismo CVE no crea un segundo registro
                 resumen["lista"].append(fila)
         if simular:
             db.rollback()

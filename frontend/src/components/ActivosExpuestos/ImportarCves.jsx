@@ -11,10 +11,25 @@ function EstadoTexto({ estado }) {
   return <span className="inline-flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${x.dot}`} />{x.label}</span>;
 }
 
+const CAMPOS = {
+  estado: "Estado", criticidad: "Criticidad", exposicion: "Exposición", responsable_tecnico: "Responsable técnico",
+  duenio_aplicacion: "Dueño del servicio / aplicación", dependencia: "Dependencia", accion_preventiva: "Acción preventiva",
+  remediacion_definitiva: "Remediación definitiva", proximo_paso: "Próximo paso / bloqueo", observacion: "Observación",
+  evidencia_referencia: "Evidencia", producto_componente: "Componente", producto_validado: "Producto", servicio_afectado: "Servicio afectado",
+  cvss: "CVSS", fecha_deteccion: "Fecha de detección", trama_version_afectada: "Versiones afectadas",
+  versiones_afectadas: "Versiones en nuestros equipos", version_corregida: "Versión corregida", impacto: "Impacto",
+  observacion_correlacion: "Observación de correlación", aplicabilidad: "Aplicabilidad", correlacion_estado: "Correlación",
+};
+
+function Valor({ campo, value }) {
+  if (!value) return <span className="text-slate-400">vacío</span>;
+  if (campo === "estado") return <EstadoTexto estado={value} />;
+  return <span className="line-clamp-3 whitespace-pre-line break-words" title={value}>{value}</span>;
+}
+
 /**
- * Importación del Excel de seguimiento de CVEs (hojas «CVEs Portal» + «Correlación CVE» y, si
- * existe, «Fuente original»). Primero muestra una vista previa; solo guarda al confirmar.
- * Un ID de origen que ya existe se omite: no se sobrescriben ediciones ni verificaciones.
+ * Importación del seguimiento de CVEs: el Excel de tres hojas o una sola tabla .xlsx/.csv con la columna CVE.
+ * Primero muestra una vista previa; solo guarda al confirmar. Un número de CVE que ya existe se actualiza.
  */
 export default function ImportarCves({ onClose, onImported }) {
   const inputRef = useRef(null);
@@ -62,15 +77,15 @@ export default function ImportarCves({ onClose, onImported }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="importar-cves-title">
-      <div className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-4xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-rose-600">CVEs</p>
-            <h2 id="importar-cves-title" className="text-xl font-bold text-slate-900">Importar Excel de seguimiento</h2>
+            <h2 id="importar-cves-title" className="text-xl font-bold text-slate-900">Importar Excel o CSV de seguimiento</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Hojas «CVEs Portal» y «Correlación CVE» (obligatorias) y «Fuente original» (criticidad, CVSS, responsables).
-              El estado se toma del registro original. Los IDs que ya existen no se duplican: solo se actualiza su estado
-              si cambió en el Excel y nadie lo cambió a mano desde la web.
+              Sirve el Excel de seguimiento o una tabla .xlsx / .csv con la columna CVE y los datos a actualizar. Si el número de
+              CVE ya existe, no se duplica: se actualizan estado, responsable, dueño, criticidad, exposición, acciones, próximo paso y
+              observación, y se completan las versiones que falten. Una celda vacía no borra nada y el motivo del estado es opcional.
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={!!busy} className="rounded-lg p-2 hover:bg-slate-100" aria-label="Cerrar"><X size={20} /></button>
@@ -78,8 +93,8 @@ export default function ImportarCves({ onClose, onImported }) {
 
         <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-4">
           <FileSpreadsheet className="text-emerald-600" size={26} />
-          <p className="flex-1 text-sm text-slate-600">{file ? file.name : "Selecciona el .xlsx"}</p>
-          <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+          <p className="flex-1 text-sm text-slate-600">{file ? file.name : "Selecciona el .xlsx o .csv"}</p>
+          <input ref={inputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
           <button type="button" disabled={!!busy} onClick={() => inputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             <Upload size={16} /> {busy === "simular" ? "Leyendo…" : "Seleccionar archivo"}
@@ -94,7 +109,7 @@ export default function ImportarCves({ onClose, onImported }) {
               {result ? `IMPORTACIÓN TERMINADA · ${r.archivo}` : "VISTA PREVIA · TODAVÍA NO SE GUARDA NADA"}
             </p>
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-              {[["Filas nuevas", r.nuevos], ["Ya existentes", r.omitidos], ["Estados a actualizar", r.actualizados ?? 0], ["CVEs distintos", r.cves_distintos]].map(([l, v]) => (
+              {[["CVEs nuevos", r.nuevos], [result ? "Actualizados" : "Se actualizan", r.actualizados], ["Sin cambios", r.sin_cambios], ["Filas del archivo", r.filas]].map(([l, v]) => (
                 <div key={l} className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{l}</p><p className="text-2xl font-bold text-slate-900">{v}</p></div>
               ))}
             </div>
@@ -126,23 +141,24 @@ export default function ImportarCves({ onClose, onImported }) {
                 </table>
               </div>
             )}
-            {r.lista_actualizados?.length > 0 && (
-              <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200">
+            {r.lista_actualizados.length > 0 && (
+              <div className="max-h-72 overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-slate-50 text-slate-500"><tr><th className="px-3 py-2">ID</th><th className="px-3 py-2">Estado actual</th><th className="px-3 py-2">Estado según el Excel</th></tr></thead>
+                  <thead className="sticky top-0 bg-slate-50 text-slate-500"><tr><th className="px-3 py-2">CVE</th><th className="px-3 py-2">Dato</th><th className="px-3 py-2">Ahora</th><th className="px-3 py-2">Según el archivo</th></tr></thead>
                   <tbody>
-                    {r.lista_actualizados.map((n) => (
-                      <tr key={n.id_origen} className="border-t border-slate-100">
-                        <td className="px-3 py-1.5 font-semibold">{n.id_origen}</td>
-                        <td className="px-3 py-1.5"><EstadoTexto estado={n.antes} /></td>
-                        <td className="px-3 py-1.5"><EstadoTexto estado={n.estado} /> <span className="text-slate-400">({n.estado_reportado ?? "sin estado"})</span></td>
+                    {r.lista_actualizados.flatMap((n) => n.cambios.map((c, i) => (
+                      <tr key={`${n.id_origen}-${c.campo}`} className={`align-top ${i === 0 ? "border-t border-slate-200" : ""}`}>
+                        <td className="whitespace-nowrap px-3 py-1.5">{i === 0 && <><b>{n.cve}</b><br /><span className="text-slate-400">{n.id_origen}</span></>}</td>
+                        <td className="px-3 py-1.5 text-slate-500">{CAMPOS[c.campo] ?? c.campo}</td>
+                        <td className="px-3 py-1.5 text-slate-500"><Valor campo={c.campo} value={c.antes} /></td>
+                        <td className="px-3 py-1.5 font-medium text-slate-800"><Valor campo={c.campo} value={c.despues} /></td>
                       </tr>
-                    ))}
+                    )))}
                   </tbody>
                 </table>
               </div>
             )}
-            {r.omitidos > 0 && <p className="text-xs text-slate-500">Ya existen (no se duplican): {r.lista_omitidos.join(", ")}</p>}
+            {r.sin_cambios > 0 && <p className="text-xs text-slate-500">Ya existen y no cambian: {r.lista_sin_cambios.join(", ")}</p>}
           </div>
         )}
 
@@ -154,7 +170,7 @@ export default function ImportarCves({ onClose, onImported }) {
             <button type="button" onClick={confirm} disabled={!!busy || !(preview.nuevos || preview.actualizados)}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
               <Upload size={16} /> {busy === "importar" ? "Importando…" : preview.nuevos || preview.actualizados
-                ? `Confirmar (${preview.nuevos} nueva(s), ${preview.actualizados ?? 0} estado(s) a actualizar)` : "No hay cambios"}
+                ? `Confirmar (${preview.nuevos} nuevo(s), ${preview.actualizados} a actualizar)` : "No hay cambios"}
             </button>
           )}
         </div>

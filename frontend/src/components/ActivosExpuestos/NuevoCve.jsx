@@ -20,7 +20,7 @@ const CAMPOS_TEXTO = [
 
 const VACIO = {
   cve_codigo: "", nombre_alerta: "", servicio_afectado: "", producto_validado: "",
-  criticidad: "", cvss: "", estado: "PENDIENTE", responsable_tecnico: "", duenio_aplicacion: "",
+  criticidad: "", cvss: "", estado: "", responsable_tecnico: "", duenio_aplicacion: "",
   ...Object.fromEntries(CAMPOS_TEXTO.map(([k]) => [k, ""])),
 };
 
@@ -29,7 +29,8 @@ const CVE_RE = /^CVE-\d{4}-\d{4,}$/;
 // Todos los CVEs se consultan en Vulnerability-Lookup; la fuente del CVE es siempre su página ahí.
 const GCVE_URL = "https://db.gcve.eu/vuln/";
 
-/** Alta manual de un CVE nuevo (a medida que salen), sin pasar por el Excel. El ID es automático. */
+/** Alta manual de un CVE (a medida que salen), sin pasar por el Excel. El ID es automático.
+ *  Si el número ya está registrado, el backend actualiza ese registro en vez de crear otro. */
 export default function NuevoCve({ onClose, onCreated }) {
   const [form, setForm] = useState(VACIO);
   const [saving, setSaving] = useState(false);
@@ -128,7 +129,7 @@ export default function NuevoCve({ onClose, onCreated }) {
     setSaving(true);
     try {
       const r = await createCve(body);
-      onCreated(r.item, r.correlacion);
+      onCreated(r.item, r.correlacion, r);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -138,6 +139,8 @@ export default function NuevoCve({ onClose, onCreated }) {
 
   const inputCls = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-rose-500";
   const bloqueado = saving || buscando;
+  // ID del registro que ya tiene este número de CVE (lo informa la búsqueda en GCVE).
+  const existente = sugerido && sugerido.cve_codigo === form.cve_codigo.trim().toUpperCase() ? sugerido.ya_existe?.[0] : null;
   const label = (k, text, required) => (
     <span className="flex items-center gap-2 text-xs font-medium text-slate-500">
       {text}{required ? " *" : ""}
@@ -202,6 +205,12 @@ export default function NuevoCve({ onClose, onCreated }) {
               </div>
             )}
           </div>
+          {existente && (
+            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2">
+              Este CVE ya está registrado como <b>{existente}</b>. Al guardar se actualiza ese registro con lo que escriba aquí;
+              no se crea otro, y lo que deje vacío se conserva.
+            </p>
+          )}
           <label className="space-y-1 sm:col-span-2">
             {label("producto_validado", "Producto")}
             <input value={form.producto_validado} onChange={set("producto_validado")} disabled={bloqueado} placeholder="Ej.: PHP" className={inputCls} />
@@ -228,9 +237,10 @@ export default function NuevoCve({ onClose, onCreated }) {
             </label>
           </div>
           <label className="space-y-1">
-            {label("estado", "Estado inicial")}
+            {label("estado", existente ? "Estado" : "Estado inicial")}
             <select value={form.estado} onChange={set("estado")} disabled={bloqueado} className={inputCls}>
-              {ESTADOS_INICIALES.map((e) => <option key={e} value={e}>{ESTADOS_CVE[e].label}</option>)}
+              <option value="">{existente ? "Mantener el estado actual" : ESTADOS_CVE.PENDIENTE.label}</option>
+              {ESTADOS_INICIALES.filter((e) => existente || e !== "PENDIENTE").map((e) => <option key={e} value={e}>{ESTADOS_CVE[e].label}</option>)}
             </select>
           </label>
           <label className="space-y-1">
@@ -253,7 +263,7 @@ export default function NuevoCve({ onClose, onCreated }) {
             </button>
             <button type="submit" disabled={bloqueado}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
-              <Plus size={16} /> {saving ? "Guardando…" : "Crear CVE"}
+              <Plus size={16} /> {saving ? "Guardando…" : existente ? `Actualizar ${existente}` : "Crear CVE"}
             </button>
           </div>
         </form>

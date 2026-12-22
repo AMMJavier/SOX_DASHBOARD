@@ -127,6 +127,19 @@ def version_tupla(v: str) -> Tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
 
 
+def _comparable(paquete: str, v: str, producto: str) -> str:
+    """Versión para comparar con los avisos. Java 8 y anteriores se escribe de varias formas para lo mismo:
+    1.8.0_221, 1.8.0.221-3.el7 y 8.0.2210.11 (instalador de Windows) son 8u221 -> «8.0.221»."""
+    if clave_producto(producto) not in ("java", "openjdk"):
+        return v
+    paquete = (paquete or "").strip()
+    m = re.match(r"1\.(\d+)\.\d+(?:[._](\d+))?", paquete)
+    if m:
+        return f"{m.group(1)}.0.{int(m.group(2) or 0)}"
+    m = re.match(r"([5-8])u(\d+)", paquete) or re.match(r"([5-8])\.0\.(\d+)0\.\d+$", paquete)
+    return f"{m.group(1)}.0.{int(m.group(2))}" if m else v
+
+
 def _rama(v: str) -> str:
     return ".".join(v.split(".")[:2])
 
@@ -323,20 +336,40 @@ def versiones_del_producto(filas: List[dict], producto: str) -> List[Tuple[dict,
     return [(f, v) for f, v in leidas if not ramas or _rama(v) in ramas]
 
 
+# Textos que arma versiones_observadas (el actual y el anterior); si alguien los editó, no coinciden.
+_OBSERVADAS = re.compile(
+    r"[^\n]+ observadas en el inventario \(\d+ equipo\(s\)\)"
+    r"(?:; (?:dentro del rango afectado: [\w./ …]+|ninguna dentro del rango afectado"
+    r"(?: \(ramas distintas o sin soporte: validar aplicabilidad\))?))?"
+    r"(?:; más antiguas, se consideran afectadas: [\w./ …]+|; todas más antiguas que las afectadas, se consideran afectadas)?"
+    r"|[^\n]+: no se encontró en el inventario de activos expuestos")
+
+
+def es_texto_observadas(texto: Optional[str]) -> bool:
+    """True si «Versiones en nuestros equipos» lo llenó la plataforma y nadie lo cambió."""
+    return bool(_OBSERVADAS.fullmatch((texto or "").strip()))
+
+
 def versiones_observadas(filas: List[dict], producto: str, rangos: List[dict]) -> str:
     """Texto tipo «PHP 5.4.16 / 4.3.9 observadas en el inventario (3 equipos)»."""
-    equipos, versiones = set(), set()
+    equipos: set = set()
+    versiones: Dict[str, set] = {}
     for f, v in versiones_del_producto(filas, producto):
-        versiones.add(v)
+        versiones.setdefault(v, set()).add(_comparable(f.get("version") or "", v, producto))
         equipos.add((f.get("equipo") or "").strip().lower())
     if not versiones:
         return f"{producto}: no se encontró en el inventario de activos expuestos"
     lista = sorted(versiones, key=version_tupla, reverse=True)
     texto = f"{producto} {' / '.join(lista[:8])}{' …' if len(lista) > 8 else ''} observadas en el inventario ({len(equipos)} equipo(s))"
     if rangos:
-        dentro = [v for v in lista if any(_en_rango(v, r) for r in rangos)]
-        texto += (f"; dentro del rango afectado: {' / '.join(dentro)}" if dentro
-                  else "; ninguna dentro del rango afectado (ramas distintas o sin soporte: validar aplicabilidad)")
+        dentro = [v for v in lista if any(_rango_afectado(c, rangos) for c in versiones[v])]
+        antiguas = [v for v in lista if v not in dentro and any(_mas_antigua(c, rangos) for c in versiones[v])]
+        corta = lambda vs: " / ".join(vs[:8]) + (" …" if len(vs) > 8 else "")
+        if len(antiguas) == len(lista):
+            return texto + "; todas más antiguas que las afectadas, se consideran afectadas"
+        texto += f"; dentro del rango afectado: {corta(dentro)}" if dentro else "; ninguna dentro del rango afectado"
+        if antiguas:
+            texto += f"; más antiguas, se consideran afectadas: {corta(antiguas)}"
     return texto
 
 
@@ -347,34 +380,105 @@ FUENTE_AUTOMATICA = "Inventario (automático)"
 EN_RANGO, POR_VALIDAR, NO_AFECTADO = "EN_RANGO", "POR_VALIDAR", "NO_AFECTADO"
 
 
+# Versión en la trama: «8.2.35», «8.2.*», «3.15.0rc2», «2.0-beta9», «1.9.17p2». Se compara la parte numérica.
+_V_TRAMA = r"(\d+(?:\.\d+)+(?:\.\*)?)(?:-?[A-Za-z]\w*)?"
+_ENTRE = re.compile(rf"(?<![\w.]){_V_TRAMA}\s*(?:–|—|-|to|through|hasta)\s*(antes de\s+)?{_V_TRAMA}", re.IGNORECASE)
+_MENOR = re.compile(rf"(?<![\w.]){_V_TRAMA}\s*<\s*{_V_TRAMA}")
+_ANTERIORES = re.compile(rf"(?:anteriores a|(?<![–—-])(?<![–—-]\s)antes de|before|prior to|<)\s*{_V_TRAMA}", re.IGNORECASE)
+_EN_ADELANTE = re.compile(rf"(?<![\w.]){_V_TRAMA} y posteriores$", re.IGNORECASE)
+_PUNTUAL = re.compile(rf"^(?:(.*)\s)?{_V_TRAMA}$")
+_COMPARATIVO = re.compile(r"desde|posterior|anterior|hasta|menor|mayor|igual|inferior|superior|antes", re.IGNORECASE)
+
+
 def rangos_desde_trama(texto: Optional[str]) -> List[dict]:
-    """Lee la trama guardada en el CVE («PHP 8.2.0–8.2.34; 8.3.0–antes de 8.3.36; anteriores a 2.0»).
-    Se usa el texto guardado (y no lo que mandó el navegador) para decidir qué equipos están en rango."""
+    """Lee la trama guardada en el CVE («PHP 8.2.0–8.2.34; 8.3.*–antes de 8.3.36; anteriores a 2.0»).
+    Se usa el texto guardado (y no lo que mandó el navegador) para decidir qué equipos están en rango.
+    Lo que no se entiende se deja fuera: es mejor «Por confirmar» que un resultado equivocado."""
     rangos = []
     for parte in re.split(r"[;\n]", texto or ""):
+        parte = parte.strip()
         # Paquetes de una distribución («anteriores a 11.10.0-12.el10_2 (Red Hat Enterprise Linux 10)»,
-        # «RHEL 8: afectado, sin corrección publicada»): dependen del sistema operativo de cada equipo,
-        # no se comparan con la versión del inventario.
+        # «RHEL 8: afectado, sin corrección publicada»): dependen del sistema operativo de cada equipo
+        # (plataformas_desde_trama), no se comparan aquí.
         if re.search(r"\(.*\)\s*$|sin corrección publicada|:\s*no afectado\s*$|\.el\d", parte, re.IGNORECASE):
             continue
-        m = re.search(rf"({_VERSION})\s*(?:–|—|-|to|hasta)\s*antes de\s*({_VERSION})", parte, re.IGNORECASE)
+        m = _ENTRE.search(parte)
         if m:
-            rangos.append({"desde": m.group(1), "hasta": m.group(2), "hasta_incluye": False})
+            rangos.append({"desde": _inicio(m.group(1)), "hasta": m.group(3), "hasta_incluye": not m.group(2)})
             continue
-        m = re.search(rf"({_VERSION})\s*(?:–|—|-|to|through|hasta)\s*({_VERSION})", parte, re.IGNORECASE)
+        m = _MENOR.search(parte)
         if m:
-            rangos.append({"desde": m.group(1), "hasta": m.group(2), "hasta_incluye": True})
+            rangos.append({"desde": _inicio(m.group(1)), "hasta": m.group(2), "hasta_incluye": False})
             continue
-        m = re.search(rf"(?:anteriores a|antes de|before|prior to|<)\s*({_VERSION})", parte, re.IGNORECASE)
+        m = _ANTERIORES.search(parte)
         if m:
             rangos.append({"desde": None, "hasta": m.group(1), "hasta_incluye": False})
+            continue
+        m = _EN_ADELANTE.search(parte)
+        if m:
+            rangos.append({"desde": _inicio(m.group(1)), "hasta": None, "hasta_incluye": False})
+            continue
+        m = re.match(r"(?:.*\s)?((\d+)u(\d+)[\w-]*)$", parte)  # Java: «8u511b33-perf»
+        if m:
+            v = f"{m.group(2)}.0.{int(m.group(3))}"
+            rangos.append({"desde": v, "hasta": v, "hasta_incluye": True, "nombre": m.group(1)})
+            continue
+        m = _PUNTUAL.match(parte)
+        if m and not _COMPARATIVO.search(m.group(1) or ""):
+            rangos.append({"desde": _inicio(m.group(2)), "hasta": m.group(2), "hasta_incluye": True})
     return rangos
 
 
+def _inicio(v: str) -> str:
+    """«8.2.*» como comienzo de un rango es 8.2.0."""
+    return re.sub(r"\.\*$", ".0", v)
+
+
+def _rango_afectado(v: str, rangos: List[dict]) -> Optional[dict]:
+    """El rango donde cae la versión, o None. «1.9.5 y posteriores» no cuenta si la versión ya tiene la
+    corrección que el mismo aviso publica para su rama."""
+    cerrado = next((r for r in rangos if r.get("hasta") and _en_rango(v, r)), None)
+    if cerrado:
+        return cerrado
+    abierto = next((r for r in rangos if not r.get("hasta") and _en_rango(v, r)), None)
+    return abierto if abierto and not _superados(v, rangos) else None
+
+
+def _superados(v: str, rangos: List[dict]) -> List[dict]:
+    """Rangos que la versión ya dejó atrás: los de su misma rama o, si no hay, todos (los de su misma
+    versión mayor cuando el aviso tiene un «X y posteriores»). Vacío si no se puede asegurar."""
+    t = version_tupla(v)
+    cerrados = [r for r in rangos if r.get("hasta")]
+    rama = [r for r in cerrados if _rama(r["hasta"]) == _rama(v) and r["hasta"].count(".") >= 2]
+    if not rama and len(cerrados) != len(rangos):
+        cerrados = [r for r in cerrados if version_tupla(r["hasta"])[0] == t[0]]
+    grupo = rama or cerrados
+    return grupo if grupo and all(t >= version_tupla(r["hasta"]) and not _en_rango(v, r) for r in grupo) else []
+
+
+def _mas_antigua(v: str, rangos: List[dict]) -> Optional[str]:
+    """La versión afectada más cercana cuando la instalada es más antigua que ella, o None.
+
+    Criterio de la empresa: una versión inferior a las vulnerables se toma como afectada, aunque el aviso no la
+    nombre (los fabricantes no suelen evaluar las ramas sin soporte). Vale también entre dos ramas (Java 19 con
+    21 afectada). No aplica si su rama ya tiene la corrección o si ya pasó todo lo afectado de su versión mayor."""
+    t = version_tupla(v)
+    if not t or not rangos or _rango_afectado(v, rangos) or _superados(v, rangos):
+        return None
+    inicio = lambda r: version_tupla(r.get("desde") or r["hasta"])
+    mismos = [r for r in rangos if inicio(r)[0] == t[0]]
+    mayores = sorted((r for r in mismos or rangos if t < inicio(r)), key=inicio)
+    return (mayores[0].get("nombre") or mayores[0].get("desde") or mayores[0]["hasta"]) if mayores else None
+
+
 def _texto_rango(r: dict) -> str:
+    if r.get("nombre"):
+        return r["nombre"]
+    if r.get("desde") and r["desde"] == r.get("hasta"):
+        return r["hasta"]
     if r.get("desde") and r.get("hasta"):
         return f"{r['desde']}–{'' if r.get('hasta_incluye') else 'antes de '}{r['hasta']}"
-    return f"anteriores a {r['hasta']}" if r.get("hasta") else f"desde {r.get('desde')}"
+    return f"anteriores a {r['hasta']}" if r.get("hasta") else f"{r.get('desde')} y posteriores"
 
 
 # Resultado por plataforma de los avisos de Red Hat (el paquete del inventario trae el sistema: «3.9.0-14.el7_5.8»).
@@ -441,13 +545,13 @@ def _segun_plataforma(paquete: str, producto: str, plataformas: List[dict]) -> O
     duda = f"{relacion} versión {paquete}, pero falta confirmar si es vulnerable:"
     suyas = [p for p in plataformas if p["mayor"] == el]
     if not suyas:
-        motivo = f"{duda} el fabricante no indica nada sobre Red Hat {el}."
-        # Sistema más antiguo que todos los publicados, y los siguientes no están afectados.
-        mayores = sorted({int(p["mayor"]) for p in plataformas})
-        sanos = [n for n in mayores if not any(p["afectado"] for p in plataformas if int(p["mayor"]) == n)]
-        if sanos and int(el) < mayores[0] == sanos[0]:
-            motivo += f" Red Hat {' y '.join(map(str, sanos))}, más reciente{'s' if len(sanos) > 1 else ''}, no está{'n' if len(sanos) > 1 else ''} afectado{'s' if len(sanos) > 1 else ''}."
-        return POR_VALIDAR, motivo
+        # Mismo criterio que _mas_antigua: un sistema que el aviso no menciona y es más antiguo que los afectados.
+        nuevos = sorted({int(p["mayor"]) for p in plataformas if p["afectado"] and int(p["mayor"]) > int(el)})
+        if nuevos:
+            lista = " y ".join(filter(None, [", ".join(map(str, nuevos[:-1])), str(nuevos[-1])]))
+            return EN_RANGO, (f"Este equipo se considera afectado: tiene {producto} {paquete} en Red Hat {el}, un sistema más "
+                              f"antiguo que los publicados como afectados (Red Hat {lista}). El fabricante no indica nada sobre Red Hat {el}.")
+        return POR_VALIDAR, f"{duda} el fabricante no indica nada sobre Red Hat {el}."
     if not any(p["afectado"] for p in suyas):
         return NO_AFECTADO, f"{no_vulnerable} Según el fabricante, Red Hat {el} no está afectado."
     if not all(p["afectado"] for p in suyas):
@@ -464,24 +568,19 @@ def _segun_plataforma(paquete: str, producto: str, plataformas: List[dict]) -> O
 
 
 def _ya_corregida(v: str, rangos: List[dict], trama: Optional[str]) -> Optional[str]:
-    """Rango que la versión ya superó: el de su misma rama, o todos. None si no se puede asegurar
-    (rama más antigua o alguna línea de la trama que no es un rango de versiones)."""
+    """Rangos que la versión ya superó, como texto. None si no se puede asegurar (rama más antigua o alguna
+    línea de la trama que no se pudo leer como versiones)."""
     partes = [p for p in re.split(r"[;\n]", trama or "") if p.strip()]
-    if not rangos or len(partes) != len(rangos) or not all(r.get("hasta") for r in rangos) or any(_en_rango(v, r) for r in rangos):
+    if not rangos or len(partes) != len(rangos) or _rango_afectado(v, rangos):
         return None
-    t = version_tupla(v)
-    superados = [r for r in rangos if t >= version_tupla(r["hasta"])]
-    rama = [r for r in superados if _rama(r["hasta"]) == _rama(v) and r["hasta"].count(".") >= 2]
-    if rama:
-        return _texto_rango(rama[-1])
-    return "; ".join(_texto_rango(r) for r in rangos[-4:]) if len(superados) == len(rangos) else None
+    return "; ".join(_texto_rango(r) for r in _superados(v, rangos)[-4:]) or None
 
 
 def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict],
                              plataformas: Optional[List[dict]] = None, trama: Optional[str] = None) -> List[dict]:
     """Un activo por equipo que tiene el producto, con su IP y versión(es).
 
-    confianza: EN_RANGO (afectado), NO_AFECTADO (el fabricante lo descarta para su sistema o ya tiene la
+    confianza: EN_RANGO (afectado: dentro del rango o más antigua que él), NO_AFECTADO (el fabricante lo descarta para su sistema o ya tiene la
     corrección) o POR_VALIDAR (la información publicada no alcanza para decidir). Si el equipo tiene varios
     paquetes, manda el peor resultado. La justificación dice siempre por qué."""
     por_equipo: Dict[str, dict] = {}
@@ -503,15 +602,22 @@ def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict
             r = _segun_plataforma(paquete, producto, plataformas or [])
             if r is None:
                 relacion = f"Este equipo se relaciona con el CVE porque tiene {producto}"
-                rango = next((x for x in rangos if _en_rango(v, x)), None)
-                superado = _ya_corregida(v, rangos, trama)
+                comparable = _comparable(paquete, v, producto)
+                rango = _rango_afectado(comparable, rangos)
+                superado = _ya_corregida(comparable, rangos, trama)
+                antigua = _mas_antigua(comparable, rangos)
+                if re.fullmatch(r"1\.\d+\.\d+_\d+", paquete):  # en el mensaje, «1.8.0_221» completo
+                    v = paquete
                 if rango:
                     r = EN_RANGO, f"Este equipo está afectado: tiene {producto} {v}, dentro de las versiones afectadas ({_texto_rango(rango)})."
                 elif superado:
                     r = NO_AFECTADO, f"{relacion}, pero está con una versión no vulnerable ({v}), posterior a las afectadas ({superado})."
+                elif antigua:
+                    r = EN_RANGO, (f"Este equipo se considera afectado: tiene {producto} {v}, una versión más antigua que la "
+                                   f"{antigua}, publicada como afectada.")
                 elif rangos:
                     r = POR_VALIDAR, (f"{relacion} versión {v}, pero falta confirmar si es vulnerable: esa versión no aparece "
-                                      "en los rangos publicados (puede ser una rama sin soporte).")
+                                      "en los rangos publicados.")
                 elif (trama or "").strip():
                     r = POR_VALIDAR, (f"{relacion} versión {v}, pero falta confirmar si es vulnerable: las versiones afectadas "
                                       "publicadas no se pueden comparar automáticamente con esta.")
@@ -538,6 +644,8 @@ def _en_rango(v: str, r: dict) -> bool:
             return False
     if r.get("hasta"):
         h = version_tupla(r["hasta"])
+        if r["hasta"].endswith(".*"):  # toda la rama
+            return t[:len(h)] <= h
         if t > h or (not r.get("hasta_incluye") and t == h):
             return False
     return bool(r.get("desde") or r.get("hasta"))

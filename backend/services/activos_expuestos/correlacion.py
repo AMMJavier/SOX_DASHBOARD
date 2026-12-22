@@ -5,7 +5,7 @@ Se ejecuta cada vez que entra o cambia algo:
 - Inventario: carga por Excel, alta, edición o eliminación de una aplicación, edición del equipo.
 
 Para cada CVE con producto (uno de la lista o, si no, su nombre tal cual) se buscan los equipos que lo tienen y se guardan como
-activos con fuente «Inventario (automático)»: EN_RANGO si está afectado, NO_AFECTADO si el fabricante
+activos con fuente «Inventario (automático)»: EN_RANGO si está afectado (o es más antiguo que las versiones afectadas), NO_AFECTADO si el fabricante
 lo descarta para el sistema del equipo (o ya tiene la corrección), POR_VALIDAR si no se puede asegurar. La aplicabilidad de cada activo queda PENDIENTE (la confirma
 el analista). Nunca se tocan los activos que vinieron del Excel de seguimiento ni los ya revisados.
 """
@@ -26,7 +26,7 @@ FUENTE = auto.FUENTE_AUTOMATICA
 def _cves(db, cve_ids: Optional[List[int]]) -> List[dict]:
     filtro = "AND id = ANY(:ids)" if cve_ids is not None else ""
     return rows(db, f"""
-        SELECT id, id_origen, cve_codigo, nombre_alerta, producto_validado, trama_version_afectada FROM {CVES_TABLE}
+        SELECT id, id_origen, cve_codigo, nombre_alerta, producto_validado, trama_version_afectada, versiones_afectadas FROM {CVES_TABLE}
         WHERE COALESCE(aplicabilidad, 'PENDIENTE') <> 'NO_APLICA' {filtro}""",
         {"ids": list(cve_ids)} if cve_ids is not None else {})
 
@@ -73,6 +73,13 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
                                                    auto.rangos_desde_trama(c.get("trama_version_afectada")),
                                                    auto.plataformas_desde_trama(c.get("trama_version_afectada")),
                                                    c.get("trama_version_afectada"))
+        # «Versiones en nuestros equipos»: se pone al día si lo llenó la plataforma (no si lo escribió alguien).
+        if auto.es_texto_observadas(c.get("versiones_afectadas")):
+            observadas = auto.versiones_observadas(inventario[producto], producto,
+                                                   auto.rangos_desde_trama(c.get("trama_version_afectada")))
+            if observadas != c["versiones_afectadas"]:
+                db.execute(text(f"UPDATE {CVES_TABLE} SET versiones_afectadas = :v WHERE id = :id"),
+                           {"v": observadas, "id": c["id"]})
         if claves is not None:
             calculados = [a for a in calculados if equipo_key(a["equipo"]) in claves]
         ya = existentes.get(c["id"], {})

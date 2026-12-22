@@ -2,8 +2,9 @@
  *  Los textos se guardan como siempre; aquí solo se ordenan para leerlos. Si un texto no tiene
  *  un formato reconocible (seguimiento en Excel), se muestra tal cual, sin perder nada. */
 
-const V = "\\d+(?:\\.\\d+)*[\\w.~-]*";
-const RANGO = new RegExp(`^(\\D*?)\\s*(?:(${V})\\s*[–—]\\s*antes de\\s+(${V})|(${V})\\s*[–—]\\s*(${V})|anteriores a\\s+(${V})|(${V})\\s*<\\s*(${V})|(${V}) y posteriores|(${V}))$`, "i");
+// «8.2.35», «8.2.*», «3.15.0rc2», «2.0-beta9», «8u511b33-perf»
+const V = "\\d+(?:\\.\\d+)*(?:\\.\\*|-?[A-Za-z]\\w*(?:-[A-Za-z]\\w*)?)?";
+const RANGO = new RegExp(`^(?:(.*?)\\s+)??(?:(${V})\\s*[–—]\\s*antes de\\s+(${V})|(${V})\\s*[–—-]\\s*(${V})|anteriores a\\s+(${V})|(${V})\\s*<\\s*(${V})|(${V}) y posteriores|(${V}))$`, "i");
 const POR_SISTEMA = /^(.*?)\s*anteriores a (\S+) \((.+)\)$/i;
 const ESTADO_SISTEMA = /^(.+?):\s*(afectado, sin corrección publicada|no afectado)$/i;
 
@@ -25,7 +26,7 @@ export function partes(texto) {
   return salida.map((p) => p.trim()).filter(Boolean);
 }
 
-const LISTA = /^(\D*?)(\d+(?:\.\d+)+[\w.+~-]*(?:\s*\([^)]*\))?(?:\s+\/\s+\d+(?:\.\d+)+[\w.+~-]*(?:\s*\([^)]*\))?)*)\s*(.*)$/s;
+const LISTA = /^((?:.*?\s)??)(\d+(?:\.\d+)+[\w.+~-]*(?:\s*\([^)]*\))?(?:\s+\/\s+\d+(?:\.\d+)+[\w.+~-]*(?:\s*\([^)]*\))?)*)\s*(.*)$/s;
 
 /** «PHP 5.4.16 / 4.3.9 observadas (…)» -> { items: ["PHP 5.4.16", "PHP 4.3.9"], nota: "observadas (…)" } */
 export function listaVersiones(texto) {
@@ -63,10 +64,13 @@ export function filasVersiones(trama, corregida) {
     }
     m = t.match(RANGO);
     if (!m) return null;
-    producto = m[1].trim() || producto;
+    const prefijo = m[1] ?? "";
+    // Una frase («posteriores a 3.2») no es un producto con su versión.
+    if (/\b(desde|posterior\w*|anterior\w*|hasta|menor\w*|mayor\w*|igual\w*|inferior\w*|superior\w*|antes)\b/i.test(prefijo)) return null;
+    producto = prefijo.trim() || producto;
     const desde = m[2] ?? m[4] ?? m[7] ?? m[9] ?? m[10];
     const fija = m[3] ?? m[6] ?? m[8] ?? fijas.find((f) => rama(f) === rama(m[5] ?? desde));
-    filas.push({ nombre: producto || "—", afectadas: m[7] ? `${m[7]}, anteriores a ${m[8]}` : t.slice(m[1].length).trim().replace(/^a/, "A"), corregida: fija ?? "—", estado: "AFECTADO" });
+    filas.push({ nombre: producto || "—", afectadas: m[7] ? `${m[7]}, anteriores a ${m[8]}` : t.slice(prefijo.length).trim().replace(/^a/, "A").replace(/\.\*(?=\s*[–—])/, ".0"), corregida: fija ?? "—", estado: "AFECTADO" });
   }
   return filas;
 }

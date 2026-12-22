@@ -112,7 +112,7 @@ export default function Cves() {
           </button>
           <button type="button" onClick={() => setImporting(true)}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-            <FileSpreadsheet size={17} /> Importar Excel
+            <FileSpreadsheet size={17} /> Importar Excel o CSV
           </button>
           {MOSTRAR_CORRELACION_MASIVA && (
           <button type="button" onClick={() => setCorrelacionando(true)}
@@ -187,7 +187,7 @@ export default function Cves() {
       )}
       {correlacion && (
         <div role="status" className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-sm ${
-          correlacion.equipos ? "border-violet-200 bg-violet-50 text-violet-900" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+          correlacion.actualizado ? "border-emerald-200 bg-emerald-50 text-emerald-900" : correlacion.equipos ? "border-violet-200 bg-violet-50 text-violet-900" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
           <p>
             {correlacion.equipos
               ? <>{correlacion.id_origen}: se correlacionó con <b>{correlacion.equipos} equipo(s)</b> del inventario que tienen {correlacion.producto}
@@ -208,7 +208,7 @@ export default function Cves() {
             {loading && <tr><td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-slate-400">Cargando…</td></tr>}
             {!loading && data?.items?.length === 0 && (
               <tr><td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-slate-400">
-                {hasFilters ? "Ningún CVE coincide con los filtros." : "Aún no hay CVEs. Usa «Importar Excel» para cargar el seguimiento."}
+                {hasFilters ? "Ningún CVE coincide con los filtros." : "Aún no hay CVEs. Usa «Importar Excel o CSV» para cargar el seguimiento."}
               </td></tr>
             )}
             {!loading && data?.items?.map((r) => (
@@ -260,7 +260,12 @@ export default function Cves() {
       {creating && (
         <NuevoCve
           onClose={() => setCreating(false)}
-          onCreated={(item, corr) => { setCreating(false); setCorrelacion(corr ? { ...corr, id_origen: item.id_origen } : null); load(); setSelected(item.id); }}
+          onCreated={(item, corr, r) => {
+            setCreating(false);
+            setCorrelacion(r?.actualizado
+              ? { actualizado: true, id_origen: item.id_origen, aviso: `${item.cve_codigo} ya estaba registrado; ${r.campos.length
+                ? "se actualizaron sus datos" : "no había datos nuevos que guardar"}. No se creó otro.` }
+              : corr ? { ...corr, id_origen: item.id_origen } : null); load(); setSelected(item.id); }}
         />
       )}
     </div>

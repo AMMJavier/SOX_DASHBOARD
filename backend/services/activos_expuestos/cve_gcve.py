@@ -111,6 +111,9 @@ def _limpia(v) -> str:
     return _EPOCH.sub("", _PREFIJO.sub("", str(v or ""))).strip()
 
 
+_INTERVALO = re.compile(r"^(\d+(?:\.\d+)+)\s*-\s*(\d+(?:\.\d+)+)$")
+
+
 def _es_version(v: Optional[str]) -> bool:
     v = _limpia(v)
     return bool(v) and v not in ("*", "0", "n/a", "-") and bool(_NUM.match(v)) and not re.fullmatch(r"[0-9a-f]{12,}", v)
@@ -119,7 +122,8 @@ def _es_version(v: Optional[str]) -> bool:
 def _fin(v: dict) -> Tuple[Optional[str], bool]:
     """(hasta, incluye) según lessThan / lessThanOrEqual; (None, False) si no hay un fin con versión."""
     if _es_version(v.get("lessThan")):
-        return _limpia(v["lessThan"]), False
+        hasta = _limpia(v["lessThan"])
+        return hasta, hasta.endswith(".*")  # «lessThan 8.3.*» es toda la rama 8.3
     if _es_version(v.get("lessThanOrEqual")):
         return _limpia(v["lessThanOrEqual"]), True
     return None, False
@@ -165,8 +169,11 @@ def rangos(entradas: Iterable[dict]) -> List[dict]:
                 salida.extend(_rangos_con_cambios(desde, v))
                 continue
             hasta, incluye = _fin(v)
-            if hasta:
-                salida.append({"desde": desde, "desde_excluye": False, "hasta": hasta, "hasta_incluye": incluye})
+            intervalo = _INTERVALO.match(desde or "")
+            if intervalo and not hasta:  # Oracle: «8.4.0-8.4.13» en un solo campo
+                salida.append({"desde": intervalo.group(1), "desde_excluye": False, "hasta": intervalo.group(2), "hasta_incluye": True})
+            elif hasta:
+                salida.append({"desde": auto._inicio(desde) if desde else None, "desde_excluye": False, "hasta": hasta, "hasta_incluye": incluye})
             elif desde and not v.get("lessThan") and not v.get("lessThanOrEqual"):
                 salida.append({"desde": desde, "desde_excluye": False, "hasta": desde, "hasta_incluye": True})  # versión puntual
             elif desde:

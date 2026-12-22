@@ -19,6 +19,9 @@ from services.activos_expuestos.cves import (
 from services.activos_expuestos import cve_autocompletar as auto
 from services.activos_expuestos import cve_gcve as gcve
 from services.activos_expuestos.cve_actualizar import actualizar as actualizar_desde_gcve
+from services.activos_expuestos.cve_sincronizar import (
+    RECORRELACIONAN, archivar_y_borrar, cambios_de, guardar_cambios, registrados, unir_repetidos, vacio,
+)
 from services.activos_expuestos.cve_impacto import impacto as deducir_impacto
 from services.activos_expuestos.correlacion import correlacionar
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
@@ -88,8 +91,8 @@ def _completar_impacto(db: Session, filas: List[dict]) -> None:
         f["impacto"] = f.get("impacto") or deducir_impacto(r["titulo"], r["descripcion"])
 
 
-# Evento de auditoría de un cambio de estado hecho a mano desde la web. Una fila con este
-# evento ya no se re-sincroniza con el Excel al volver a importarlo.
+# Evento de auditoría de un cambio de estado hecho a mano desde la web. En esas filas un archivo
+# puede avanzar el estado, pero no devolverlo a uno anterior.
 EVENTO_ESTADO_MANUAL = "ESTADO_MANUAL"
 
 
@@ -243,11 +246,17 @@ def _url_fuente(url: Optional[str]) -> Optional[str]:
     return url
 
 
+class CveYaRegistrado(Exception):
+    """El número de CVE ya tiene un registro: se actualiza ese, no se crea otro."""
+
+
 def insertar_cve(db: Session, valores: dict, fuentes: list, usuario: str, comentario: str) -> int:
     """Inserta un CVE ya validado con el siguiente ID automático (CVE-0NN), sus fuentes y el evento
     CREACION. No hace commit. La usan el alta manual y el RPA de GCVE."""
     # El bloqueo evita que dos altas simultáneas tomen el mismo ID.
     db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
+    if valores.get("cve_codigo") and registrados(db, valores["cve_codigo"]):
+        raise CveYaRegistrado(valores["cve_codigo"])
     valores["id_origen"] = _formato_id(_ultimo_id(db) + 1)
     campos = [k for k, v in valores.items() if v is not None]
     nuevo_id = db.execute(text(
@@ -270,7 +279,8 @@ def crear(
     db: Session = Depends(get_assets_db),
     current: Usuario = Depends(get_current_user),
 ):
-    """Alta manual de un CVE nuevo. Obligatorios: código CVE (o nombre de la alerta) y
+    """Alta manual de un CVE. Si el número ya está registrado se actualiza ese registro (no se duplica) y la
+    respuesta trae actualizado=true con los campos que cambiaron. Obligatorios: código CVE (o nombre de la alerta) y
     servicio afectado. El ID es automático (CVE-001, CVE-002...). La URL de la fuente y lo que
     se autocompletó con ella quedan en las fuentes del CVE. Queda en auditoría."""
     if not isinstance(data, dict):
@@ -299,7 +309,8 @@ def crear(
         raise HTTPException(status_code=422, detail="Servicio afectado es obligatorio")
     if valores.get("criticidad") and valores["criticidad"] not in _CRITICIDADES:
         raise HTTPException(status_code=422, detail=f"Criticidad debe ser: {', '.join(_CRITICIDADES)}")
-    estado = valores.pop("estado", None) or "PENDIENTE"
+    estado_elegido = valores.pop("estado", None)  # si el CVE ya existe y no se elige estado, conserva el suyo
+    estado = estado_elegido or "PENDIENTE"
     if estado not in ESTADOS or estado in ESTADOS_CON_EVIDENCIA:
         raise HTTPException(status_code=422, detail="Un CVE nuevo empieza como Pendiente o En validación")
     valores["estado"] = estado
@@ -319,6 +330,12 @@ def crear(
         proveedor = gcve.FUENTE if fuente_url and fuente_url.startswith(gcve.url_gcve("")) else valores.get("producto_validado")
         fuentes = [{"url": fuente_url, "proveedor": proveedor,
                     "fecha_consulta": date.today() if autocompletado else None, "datos": autocompletado}] if fuente_url else []
+        db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
+        previos = registrados(db, codigo) if codigo else []
+        if previos:
+            sugeridos = (autocompletado or {}).get("campos")
+            return _actualizar_registrado(db, previos[0], valores, estado_elegido, fuentes,
+                                          sugeridos if isinstance(sugeridos, dict) else {}, current.username)
         nuevo_id = insertar_cve(db, valores, fuentes, current.username, "Alta manual desde la web")
         correlacion = _correlacionar_inventario(db, nuevo_id, valores, current.username)
         db.commit()
@@ -329,6 +346,45 @@ def crear(
     item["cvss"] = float(item["cvss"]) if item["cvss"] is not None else None
     item["activos"] = int(item["activos"])
     return {"item": item, "correlacion": correlacion}
+
+
+def _guardar_fuente(db: Session, cve_id: int, f: dict) -> None:
+    """Agrega la fuente o, si ya estaba, la deja con la última consulta."""
+    db.execute(text(f"""
+        INSERT INTO {FUENTES_TABLE} (cve_id, url, proveedor, fecha_consulta, datos_json)
+        VALUES (:cve_id, :url, :proveedor, :fecha, CAST(:datos AS JSONB))
+        ON CONFLICT (cve_id, url) DO UPDATE SET fecha_consulta = COALESCE(EXCLUDED.fecha_consulta, {FUENTES_TABLE}.fecha_consulta),
+                                                datos_json = COALESCE(EXCLUDED.datos_json, {FUENTES_TABLE}.datos_json)"""),
+        {"cve_id": cve_id, "url": f["url"], "proveedor": f.get("proveedor"), "fecha": f.get("fecha_consulta"), "datos": _json(f.get("datos"))})
+
+
+def _actualizar_registrado(db: Session, previo: dict, valores: dict, estado: Optional[str], fuentes: list,
+                           sugeridos: dict, usuario: str) -> dict:
+    """«Nuevo CVE» con un número que ya existe: se sobrescribe lo que se escribió en el formulario.
+    Lo vacío no borra nada, y el nombre y el servicio que solo sugirió GCVE no reemplazan a los que ya tiene."""
+    nuevos = {k: v for k, v in valores.items() if v is not None and k not in ("cve_codigo", "estado", "id_origen")}
+    for k in ("nombre_alerta", "servicio_afectado"):
+        propio = previo.get(k)
+        if k in nuevos and not vacio(propio) and str(propio).strip().upper() != previo["cve_codigo"].strip().upper() \
+                and nuevos[k] in (str(sugeridos.get(k) or "").strip(), previo["cve_codigo"], valores["cve_codigo"]):
+            del nuevos[k]
+    if estado:
+        nuevos["estado"] = estado
+    if previo.get("cvss") is not None and nuevos.get("cvss") == float(previo["cvss"]):
+        del nuevos["cvss"]
+    cambios = {k: v for k, v in nuevos.items() if v != previo.get(k)}
+    if cambios:
+        guardar_cambios(db, previo["id"], previo, cambios, usuario, "EDICION",
+                        "Se volvió a registrar desde «Nuevo CVE»: ya existía y se actualizó")
+    for f in fuentes:
+        _guardar_fuente(db, previo["id"], f)
+    if RECORRELACIONAN & set(cambios):
+        correlacionar(db, usuario, "Actualización del CVE", cve_ids=[previo["id"]])
+    db.commit()
+    item = _fila(db, previo["id"])
+    item["cvss"] = float(item["cvss"]) if item["cvss"] is not None else None
+    item["activos"] = int(item["activos"])
+    return {"item": item, "correlacion": None, "actualizado": True, "campos": list(cambios)}
 
 
 def _correlacionar_inventario(db, cve_id: int, valores: dict, usuario: str) -> dict:
@@ -549,7 +605,7 @@ def desde_gcve(
             campos["version_corregida"] = corregida
         # Las versiones de paquetes de una distribución (rpm de Red Hat) no se comparan con el inventario:
         # dependen de la versión del sistema operativo de cada equipo.
-        campos["versiones_afectadas"] = auto.versiones_observadas(filas, producto, [r for r in rs if r["hasta"] and not r.get("plataforma")])
+        campos["versiones_afectadas"] = auto.versiones_observadas(filas, producto, auto.rangos_desde_trama(trama))
         if any(r.get("plataforma") for r in rs):
             avisos.append("Las versiones corregidas dependen del sistema operativo (p. ej. Red Hat); al guardar, "
                           "cada equipo se compara con la que corresponde a su sistema.")
@@ -560,11 +616,11 @@ def desde_gcve(
             avisos.append(f"GCVE no indica {nombre}; complétela a mano si la conoce.")
 
     try:
-        ya = rows(db, f"SELECT id_origen FROM {TABLE} WHERE UPPER(cve_codigo) = :c", {"c": codigo})
+        ya = rows(db, f"SELECT id_origen FROM {TABLE} WHERE UPPER(TRIM(cve_codigo)) = :c ORDER BY id", {"c": codigo})
     except SQLAlchemyError as exc:
         raise _db_error(exc)
     if ya:
-        avisos.insert(0, f"{codigo} ya está registrado en la plataforma ({', '.join(str(r['id_origen']) for r in ya)}).")
+        avisos.insert(0, f"{codigo} ya está registrado como {ya[0]['id_origen']}: al guardar se actualiza ese registro, no se crea otro.")
 
     origen = {k: "GCVE" for k in campos}
     if "versiones_afectadas" in campos:
@@ -693,31 +749,7 @@ def eliminar(
         if not encontrada:
             raise HTTPException(status_code=404, detail="Registro no encontrado")
         fila = encontrada[0]
-        activos = rows(db, f"""
-            SELECT equipo, ip, producto_detectado, version_detectada, aplicabilidad, confianza, fuente_deteccion
-            FROM {ACTIVOS_TABLE} WHERE cve_id = :id ORDER BY equipo""", {"id": cve_id})
-        fuentes = rows(db, f"SELECT url, proveedor FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
-        ident = {"id": cve_id, "id_origen": fila.get("id_origen"), "cve_codigo": fila.get("cve_codigo"),
-                 "nombre_alerta": fila.get("nombre_alerta")}
-        # 1) Su historial pasa al archivo (la tabla de auditoría se borra en cascada con el CVE).
-        db.execute(text(f"""
-            INSERT INTO {ARCHIVO_TABLE} (auditoria_id, cve_id, id_origen, cve_codigo, nombre_alerta, usuario,
-                                         evento, anterior, nuevo, comentario, fecha)
-            SELECT a.id, a.cve_id, :id_origen, :cve_codigo, :nombre_alerta, a.usuario, a.evento, a.anterior,
-                   a.nuevo, a.comentario, a.fecha
-            FROM {AUDIT_TABLE} a WHERE a.cve_id = :id"""), ident)
-        # 2) La eliminación, con la fila completa, sus equipos y sus fuentes.
-        anterior = {k: v for k, v in fila.items() if k != "id"}
-        anterior["equipos_relacionados"] = activos
-        anterior["fuentes"] = fuentes
-        db.execute(text(f"""
-            INSERT INTO {ARCHIVO_TABLE} (auditoria_id, cve_id, id_origen, cve_codigo, nombre_alerta, usuario,
-                                         evento, anterior, nuevo, comentario, fecha)
-            VALUES (NULL, :id, :id_origen, :cve_codigo, :nombre_alerta, :usuario, 'ELIMINACION',
-                    CAST(:anterior AS JSONB), NULL, :comentario, NOW())"""),
-            {**ident, "usuario": current.username, "anterior": _json(anterior), "comentario": motivo})
-        # 3) El CVE (sus equipos, fuentes y auditoría se van en cascada).
-        db.execute(text(f"DELETE FROM {TABLE} WHERE id = :id"), {"id": cve_id})
+        equipos = archivar_y_borrar(db, dict(fila), current.username, motivo)
         db.commit()
     except HTTPException:
         db.rollback()
@@ -726,7 +758,7 @@ def eliminar(
         db.rollback()
         raise _db_error(exc)
     return {"eliminado": True, "id_origen": fila.get("id_origen"), "cve_codigo": fila.get("cve_codigo"),
-            "equipos": len(activos)}
+            "equipos": equipos}
 
 
 @router.post("/{cve_id}/comparar")
@@ -872,9 +904,9 @@ async def importar(
     db: Session = Depends(get_assets_db),
     current: Usuario = Depends(get_current_user),
 ):
-    """Importa el Excel de seguimiento. Idempotente por ID de origen: una fila cuyo ID ya
-    existe no se vuelve a crear ni se pisan sus ediciones. Solo se re-sincroniza su estado con el
-    del registro original cuando nadie lo cambió a mano desde la web."""
+    """Importa el seguimiento (.xlsx o .csv). Un número de CVE que ya existe no se crea de nuevo: se actualizan
+    los datos que cambiaron o que faltaban (reglas en cve_sincronizar.py). El motivo del cambio de estado es
+    opcional. Las alertas sin número se reconocen por su ID o por su nombre y servicio."""
     content = await file.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="El archivo supera 20 MB")
@@ -886,77 +918,81 @@ async def importar(
     try:
         if not simular:
             db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
-        existentes = {r["id_origen"]: r for r in rows(db, f"""
-            SELECT c.id, c.id_origen, c.estado, c.estado_reportado, c.nombre_alerta, c.servicio_afectado,
-                   EXISTS (SELECT 1 FROM {AUDIT_TABLE} a WHERE a.cve_id = c.id AND a.evento = :manual) AS manual
-            FROM {TABLE} c""", {"manual": EVENTO_ESTADO_MANUAL})}
+        plataforma = [dict(r) for r in rows(db, f"""
+            SELECT c.*, EXISTS (SELECT 1 FROM {AUDIT_TABLE} a WHERE a.cve_id = c.id AND a.evento = :manual) AS manual
+            FROM {TABLE} c ORDER BY c.id""", {"manual": EVENTO_ESTADO_MANUAL})]
+        _codigo = lambda r: (r.get("cve_codigo") or "").strip().upper()
         _clave = lambda r: (" ".join((r.get("nombre_alerta") or "").split()).lower(),
                             " ".join((r.get("servicio_afectado") or "").split()).lower())
-        por_clave = {_clave(e): e for e in existentes.values()}
-        advertencias = list(data["resumen"].get("advertencias", []))
+        existentes = {e["id_origen"]: e for e in plataforma}
+        por_codigo, por_clave = {}, {}
+        for e in plataforma:  # si hubiera repetidos, manda el más antiguo
+            if _codigo(e):
+                por_codigo.setdefault(_codigo(e), []).append(e)
+            else:
+                por_clave.setdefault(_clave(e), e)
+        leidos, repetidos = unir_repetidos(data["registros"])
+        advertencias = list(data["resumen"].get("advertencias", [])) + repetidos
 
-        # Filas sin ID: si el mismo CVE (alerta + servicio) ya está, se omite; si no, toma el siguiente ID.
-        siguiente = max([_ultimo_id(db)] + [_numero_id(r["id_origen"]) for r in data["registros"]])
-        registros = []
-        for r in data["registros"]:
-            if not r["id_origen"]:
-                previo = por_clave.get(_clave(r))
-                if previo:
-                    r = {**r, "id_origen": previo["id_origen"]}
-                else:
-                    siguiente += 1
-                    r = {**r, "id_origen": _formato_id(siguiente), "id_automatico": True}
-                    advertencias.append(f"{r['nombre_alerta']}: sin ID en el Excel, se le asigna {r['id_origen']}")
-            registros.append(r)
-
-        # Un ID del Excel que en la plataforma ya usa otro CVE no se pisa: se avisa para corregir el Excel.
-        conflictos = [r for r in registros if r["id_origen"] in existentes and not r.get("id_automatico")
-                      and _clave(r)[0] != _clave(existentes[r["id_origen"]])[0]]
-        for r in conflictos:
-            otro = existentes[r["id_origen"]]
-            advertencias.append(f"{r['id_origen']}: en la plataforma ese ID ya es «{otro['nombre_alerta']}» y en el Excel es "
-                                f"«{r['nombre_alerta']}»; la fila se omite. Cambie el ID en el Excel o déjelo vacío.")
-        ids_conflicto = {r["id_origen"] for r in conflictos}
-        nuevos = [r for r in registros if r["id_origen"] not in existentes]
-        omitidos = [r["id_origen"] for r in registros if r["id_origen"] in existentes]
-        sincronizar = []
-        for r in registros:
-            e = existentes.get(r["id_origen"])
-            if e and r["id_origen"] not in ids_conflicto and not e["manual"] \
-                    and (e["estado"], e["estado_reportado"]) != (r["estado"], r["estado_reportado"]):
-                sincronizar.append((e, r))
+        siguiente = max([_ultimo_id(db)] + [_numero_id(r["id_origen"]) for r in leidos])
+        usados, nuevos, sincronizar, sin_cambios, conflictos = set(existentes), [], [], [], 0
+        for r in leidos:
+            nombre = r["cve_codigo"] or r["nombre_alerta"]
+            if _codigo(r):
+                previos = por_codigo.get(_codigo(r), [])
+                previo = previos[0] if previos else None
+                if len(previos) > 1:
+                    advertencias.append(f"{nombre} está {len(previos)} veces en la plataforma ({', '.join(e['id_origen'] for e in previos)}): "
+                                        f"se actualiza {previo['id_origen']}. Para juntarlos ejecute scripts/unir_cves_duplicados.py")
+            else:
+                previo = existentes.get(r["id_origen"]) if r["id_origen"] else None
+                if previo and _clave(previo)[0] != _clave(r)[0]:
+                    conflictos += 1
+                    advertencias.append(f"{r['id_origen']}: en la plataforma ese ID ya es «{previo['nombre_alerta']}» y en el archivo es "
+                                        f"«{r['nombre_alerta']}»; la fila se omite. Cambie el ID en el archivo o déjelo vacío.")
+                    continue
+                previo = previo or por_clave.get(_clave(r))
+            if previo:
+                cambios, aviso = cambios_de(previo, r)
+                if aviso:
+                    advertencias.append(f"{nombre} ({previo['id_origen']}): {aviso}")
+                (sincronizar if cambios else sin_cambios).append((previo, r, cambios))
+                continue
+            if not r["servicio_afectado"]:
+                if not r["producto_validado"]:
+                    advertencias.append(f"{nombre}: es nuevo y no trae servicio afectado ni producto, se omite")
+                    continue
+                r = {**r, "servicio_afectado": f"Aplicaciones y servidores que utilizan {r['producto_validado']}"}
+            if not r["id_origen"] or r["id_origen"] in usados:
+                siguiente += 1
+                motivo = f"el ID {r['id_origen']} ya lo usa otro CVE" if r["id_origen"] else "sin ID en el archivo"
+                r = {**r, "id_origen": _formato_id(siguiente)}
+                advertencias.append(f"{nombre}: {motivo}, se le asigna {r['id_origen']}")
+            usados.add(r["id_origen"])
+            nuevos.append(r)
+        texto_plano = lambda v: None if v is None else str(v)
         resumen = {
             **data["resumen"],
             "advertencias": advertencias,
-            "conflictos": len(conflictos),
+            "conflictos": conflictos,
             "archivo": file.filename,
             "simulado": simular,
             "nuevos": len(nuevos),
-            "omitidos": len(omitidos),
-            "lista_nuevos": [{"id_origen": r["id_origen"], "cve": r["nombre_alerta"], "estado": r["estado"],
+            "lista_nuevos": [{"id_origen": r["id_origen"], "cve": r["cve_codigo"] or r["nombre_alerta"], "estado": r["estado"],
                               "activos": len(r["_activos"])} for r in nuevos],
-            "lista_omitidos": omitidos,
             "actualizados": len(sincronizar),
-            "lista_actualizados": [{"id_origen": r["id_origen"], "cve": r["nombre_alerta"], "antes": e["estado"],
-                                    "estado": r["estado"], "estado_reportado": r["estado_reportado"]}
-                                   for e, r in sincronizar],
+            "lista_actualizados": [{"id_origen": e["id_origen"], "cve": r["cve_codigo"] or r["nombre_alerta"],
+                                    "cambios": [{"campo": k, "antes": texto_plano(e.get(k)), "despues": texto_plano(v)}
+                                                for k, v in cambios.items() if k != "estado_reportado"]}
+                                   for e, r, cambios in sincronizar],
+            "sin_cambios": len(sin_cambios),
+            "lista_sin_cambios": [e["id_origen"] for e, _, _ in sin_cambios],
         }
         if simular:
             db.rollback()
             return resumen
 
-        for e, r in sincronizar:
-            _audit(db, e["id"], current.username, "SINCRONIZACION",
-                   {"estado": e["estado"], "estado_reportado": e["estado_reportado"]},
-                   {"estado": r["estado"], "estado_reportado": r["estado_reportado"], "archivo": file.filename})
-            _actualizar(db, e["id"], {"estado": r["estado"], "estado_reportado": r["estado_reportado"]})
-
-        campos = ", ".join(_INSERT_FIELDS)
-        valores = ", ".join(f":{f}" for f in _INSERT_FIELDS)
-        importados = []
-        for r in nuevos:
-            cve_id = db.execute(text(f"INSERT INTO {TABLE} ({campos}) VALUES ({valores}) RETURNING id"),
-                                {f: r[f] for f in _INSERT_FIELDS}).scalar_one()
+        def guardar_hijos(cve_id, r):
             for a in r["_activos"]:
                 db.execute(text(f"""
                     INSERT INTO {ACTIVOS_TABLE} (cve_id, equipo, ip, producto_detectado, version_detectada,
@@ -967,12 +1003,27 @@ async def importar(
                 db.execute(text(f"""
                     INSERT INTO {FUENTES_TABLE} (cve_id, url, proveedor, fecha_consulta)
                     VALUES (:cve_id, :url, :proveedor, :fecha_consulta) ON CONFLICT DO NOTHING"""), {**f, "cve_id": cve_id})
+
+        cruzar = []
+        for e, r, cambios in sincronizar:
+            guardar_cambios(db, e["id"], e, cambios, current.username, "SINCRONIZACION",
+                            f"Archivo {file.filename}" + (f": {r['motivo']}" if r.get("motivo") else ""))
+            if "observacion" in cambios:
+                guardar_hijos(e["id"], r)
+            if RECORRELACIONAN & set(cambios):
+                cruzar.append(e["id"])
+
+        for r in nuevos:
+            guardar = [f for f in _INSERT_FIELDS + ("impacto", "evidencia_referencia") if r.get(f) is not None]
+            cve_id = db.execute(text(f"INSERT INTO {TABLE} ({', '.join(guardar)}) VALUES ({', '.join(':' + f for f in guardar)}) RETURNING id"),
+                                {f: r[f] for f in guardar}).scalar_one()
+            guardar_hijos(cve_id, r)
             _audit(db, cve_id, current.username, "IMPORTACION", None,
                    {"archivo": file.filename, "estado": r["estado"], "estado_reportado": r["estado_reportado"],
-                    "correlacion_estado": r["correlacion_estado"]})
-            importados.append(cve_id)
-        # Los CVEs nuevos también se cruzan con el inventario (además de los equipos que trae la Observación).
-        c = correlacionar(db, current.username, f"Importación de {file.filename}", cve_ids=importados)
+                    "correlacion_estado": r["correlacion_estado"]}, r.get("motivo"))
+            cruzar.append(cve_id)
+        # Los CVEs nuevos y los que cambiaron de producto o versiones se cruzan con el inventario (además de los equipos que trae la Observación).
+        c = correlacionar(db, current.username, f"Importación de {file.filename}", cve_ids=cruzar)
         resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "no_afectados")}
         db.commit()
     except SQLAlchemyError as exc:
