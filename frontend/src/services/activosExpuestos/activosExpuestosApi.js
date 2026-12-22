@@ -123,6 +123,9 @@ export const updateCve = (id, changes, version) => request(`/cves/${id}`, jsonBo
 /** DELETE /activos-expuestos/cves/{id} — elimina el CVE (motivo obligatorio); su historial se conserva. */
 export const deleteCve = (id, motivo) => request(`/cves/${id}`, jsonBody("DELETE", { motivo }));
 
+/** POST /activos-expuestos/cves/{id}/comparar — relee el aviso en GCVE y compara otra vez los equipos. */
+export const compararCve = (id) => request(`/cves/${id}/comparar`, jsonBody("POST", {}));
+
 /** POST /activos-expuestos/cves/{id}/estado — estado, comentario (motivo), evidencia si es mitigado. */
 export const cambiarEstadoCve = (id, body) => request(`/cves/${id}/estado`, jsonBody("POST", body));
 

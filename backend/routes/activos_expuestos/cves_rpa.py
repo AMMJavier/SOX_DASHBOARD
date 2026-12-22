@@ -28,6 +28,7 @@ from models import Usuario
 from services.activos_expuestos import cve_autocompletar as auto
 from services.activos_expuestos import cve_gcve as gcve
 from services.activos_expuestos.correlacion import correlacionar
+from services.activos_expuestos.cve_impacto import impacto as deducir_impacto
 from services.activos_expuestos.cves import TABLE as CVES_TABLE
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
 from services.activos_expuestos.repository import rows
@@ -93,9 +94,9 @@ def proximo_desde(db) -> datetime:
 
 
 def _valores(reg: dict, producto: str, entradas: List[dict], filas: List[dict]) -> Dict[str, Any]:
-    titulo, _ = gcve.titulo_y_descripcion(reg)
+    titulo, descripcion = gcve.titulo_y_descripcion(reg)
     rs = gcve.rangos(entradas)
-    trama, corregida = gcve.texto_rangos(producto, rs, gcve.sin_correccion(entradas))
+    trama, corregida = gcve.texto_rangos(producto, rs, gcve.sin_correccion(entradas), gcve.no_afectados(entradas))
     cvss, criticidad, _ = gcve.severidad(reg)
     pub = gcve.publicado(reg)
     return {
@@ -105,6 +106,7 @@ def _valores(reg: dict, producto: str, entradas: List[dict], filas: List[dict]) 
         "servicio_afectado": f"Aplicaciones y servidores que utilizan {producto}",
         "criticidad": criticidad,
         "cvss": cvss,
+        "impacto": deducir_impacto(titulo, descripcion, gcve.cwes(reg), gcve.vector_cvss(reg)),
         "estado": "PENDIENTE",
         "trama_version_afectada": trama or None,
         "versiones_afectadas": auto.versiones_observadas(filas, producto, [r for r in rs if r["hasta"] and not r.get("plataforma")]),

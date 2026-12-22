@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import text
@@ -18,6 +18,8 @@ from services.activos_expuestos.cves import (
 )
 from services.activos_expuestos import cve_autocompletar as auto
 from services.activos_expuestos import cve_gcve as gcve
+from services.activos_expuestos.cve_actualizar import actualizar as actualizar_desde_gcve
+from services.activos_expuestos.cve_impacto import impacto as deducir_impacto
 from services.activos_expuestos.correlacion import correlacionar
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
 from services.activos_expuestos.repository import rows
@@ -41,6 +43,8 @@ _INSERT_FIELDS = (
 
 def _db_error(exc: SQLAlchemyError) -> HTTPException:
     print(f"[activos-expuestos/cves] error de base de datos: {exc.__class__.__name__}: {exc}")
+    if "impacto" in str(getattr(exc, "orig", None) or exc).split("\n")[0]:
+        return HTTPException(status_code=503, detail="Falta la columna «impacto»: ejecute activos_expuestos_cves_impacto.sql en PostgreSQL.")
     return HTTPException(
         status_code=503,
         detail="No se pudo consultar las tablas de CVEs en PostgreSQL. Revise que activos_expuestos_cves_schema.sql esté ejecutado.",
@@ -63,7 +67,25 @@ def _fila(db: Session, cve_id: int) -> Optional[dict]:
     found = rows(db, f"""
         SELECT c.*, (SELECT COUNT(*) FROM {ACTIVOS_TABLE} a WHERE a.cve_id = c.id) AS activos
         FROM {TABLE} c WHERE c.id = :id""", {"id": cve_id})
-    return found[0] if found else None
+    if not found:
+        return None
+    fila = dict(found[0])
+    _completar_impacto(db, [fila])
+    return fila
+
+
+def _completar_impacto(db: Session, filas: List[dict]) -> None:
+    """CVEs registrados antes de existir «Impacto»: se deduce de la descripción guardada de su fuente.
+    Solo para mostrarlo; se guarda cuando alguien edita el campo."""
+    faltan = {f["id"]: f for f in filas if not f.get("impacto")}
+    if not faltan:
+        return
+    for r in rows(db, f"""
+            SELECT cve_id, datos_json->>'titulo' AS titulo, datos_json->>'descripcion' AS descripcion
+            FROM {FUENTES_TABLE} WHERE cve_id = ANY(:ids) AND datos_json->>'descripcion' IS NOT NULL ORDER BY id""",
+            {"ids": list(faltan)}):
+        f = faltan[r["cve_id"]]
+        f["impacto"] = f.get("impacto") or deducir_impacto(r["titulo"], r["descripcion"])
 
 
 # Evento de auditoría de un cambio de estado hecho a mano desde la web. Una fila con este
@@ -143,6 +165,7 @@ def listar(
                    c.producto_validado, c.criticidad, c.cvss, c.aplicabilidad, c.correlacion_estado,
                    c.trama_version_afectada, c.versiones_afectadas, c.version_corregida, c.accion_preventiva,
                    c.accion_preventiva_ejecutada, c.remediacion_definitiva, c.estado, c.estado_reportado,
+                   to_jsonb(c)->>'impacto' AS impacto,  -- así la lista funciona aunque falte ejecutar el SQL de la columna
                    c.observacion, c.verificado_por, c.verificado_en, c.actualizado_en,
                    (SELECT COUNT(*) FROM {ACTIVOS_TABLE} a WHERE a.cve_id = c.id) AS activos
             FROM {TABLE} c WHERE 1 = 1 {where}
@@ -150,6 +173,8 @@ def listar(
                      WHEN 'alta' THEN 1 WHEN 'media' THEN 2 WHEN 'baja' THEN 3 ELSE 4 END,
                      c.cvss DESC NULLS LAST, c.id_origen
             LIMIT :limit OFFSET :offset""", {**params, "limit": page_size, "offset": (page - 1) * page_size})
+        items = [dict(r) for r in items]
+        _completar_impacto(db, items)
         por_estado = {r["estado"]: int(r["n"]) for r in rows(db, f"SELECT estado, COUNT(*) AS n FROM {TABLE} GROUP BY estado")}
         general = rows(db, f"""
             SELECT COUNT(*) AS total,
@@ -310,10 +335,11 @@ def _correlacionar_inventario(db, cve_id: int, valores: dict, usuario: str) -> d
     """Resumen de la correlación automática para el alta manual (lo muestra la lista al guardar)."""
     producto, _ = auto.producto_correlacionable(valores.get("producto_validado"))
     if not producto:
-        return {"producto": None, "equipos": 0, "en_rango": 0, "por_validar": 0,
+        return {"producto": None, "equipos": 0, "en_rango": 0, "por_validar": 0, "no_afectados": 0,
                 "aviso": "No se correlacionó con el inventario: escriba en Producto el nombre de un solo producto."}
     r = correlacionar(db, usuario, "Alta del CVE", cve_ids=[cve_id])
-    resumen = {"producto": producto, "equipos": r["nuevos"], "en_rango": r["en_rango"], "por_validar": r["por_validar"]}
+    resumen = {"producto": producto, "equipos": r["nuevos"], "en_rango": r["en_rango"], "por_validar": r["por_validar"],
+               "no_afectados": r["no_afectados"]}
     if not r["nuevos"]:
         resumen["aviso"] = f"Ningún equipo del inventario tiene {producto}."
     return resumen
@@ -450,6 +476,9 @@ def desde_gcve(
         campos["criticidad"] = criticidad
     if cvss is not None:
         campos["cvss"] = cvss
+    impacto = deducir_impacto(titulo, descripcion, gcve.cwes(reg), gcve.vector_cvss(reg))
+    if impacto:
+        campos["impacto"] = impacto
     avisos = []
 
     # Producto: el de la lista de productos reconocidos (con los nombres extra que se hayan agregado
@@ -511,7 +540,7 @@ def desde_gcve(
 
     if producto:
         rs = gcve.rangos(entradas)
-        trama, corregida = gcve.texto_rangos(producto, rs, gcve.sin_correccion(entradas))
+        trama, corregida = gcve.texto_rangos(producto, rs, gcve.sin_correccion(entradas), gcve.no_afectados(entradas))
         campos["producto_validado"] = producto
         campos["servicio_afectado"] = f"Aplicaciones y servidores que utilizan {producto}"
         if trama:
@@ -522,11 +551,11 @@ def desde_gcve(
         # dependen de la versión del sistema operativo de cada equipo.
         campos["versiones_afectadas"] = auto.versiones_observadas(filas, producto, [r for r in rs if r["hasta"] and not r.get("plataforma")])
         if any(r.get("plataforma") for r in rs):
-            avisos.append("Las versiones corregidas son paquetes de la distribución (p. ej. Red Hat); "
-                          "compárelas con el paquete instalado según el sistema operativo de cada equipo.")
+            avisos.append("Las versiones corregidas dependen del sistema operativo (p. ej. Red Hat); al guardar, "
+                          "cada equipo se compara con la que corresponde a su sistema.")
     else:
         avisos.append("GCVE todavía no publica el producto afectado; complete Producto a mano.")
-    for k, nombre in (("trama_version_afectada", "la trama de versión afectada"), ("version_corregida", "la versión corregida")):
+    for k, nombre in (("trama_version_afectada", "las versiones afectadas"), ("version_corregida", "la versión corregida")):
         if producto and k not in campos:
             avisos.append(f"GCVE no indica {nombre}; complétela a mano si la conoce.")
 
@@ -569,7 +598,8 @@ def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
                        OR (NULLIF(TRIM(a.ip), '') IS NOT NULL
                            AND (TRIM(i.ip_principal) = TRIM(a.ip) OR TRIM(i.ip_publica) = TRIM(a.ip)))
                     ORDER BY (LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))) DESC LIMIT 1) AS equipo_inventario
-            FROM {ACTIVOS_TABLE} a WHERE a.cve_id = :id ORDER BY a.producto_detectado, LOWER(a.equipo)""", {"id": cve_id})
+            FROM {ACTIVOS_TABLE} a WHERE a.cve_id = :id
+            ORDER BY CASE a.confianza WHEN 'EN_RANGO' THEN 0 WHEN 'NO_AFECTADO' THEN 2 ELSE 1 END, a.producto_detectado, LOWER(a.equipo)""", {"id": cve_id})
         for a in activos:
             a["en_inventario"] = a["equipo_inventario"] is not None
         fuentes = rows(db, f"SELECT id, url, proveedor, fecha_consulta FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
@@ -631,7 +661,7 @@ def editar(
         _actualizar(db, cve_id, cambios)
         correlacion = None
         if {"producto_validado", "trama_version_afectada"} & set(cambios):
-            correlacion = correlacionar(db, current.username, "Edición del producto o la trama", cve_ids=[cve_id])
+            correlacion = correlacionar(db, current.username, "Edición del producto o las versiones afectadas", cve_ids=[cve_id])
         db.commit()
         item = _fila(db, cve_id)
     except SQLAlchemyError as exc:
@@ -697,6 +727,27 @@ def eliminar(
         raise _db_error(exc)
     return {"eliminado": True, "id_origen": fila.get("id_origen"), "cve_codigo": fila.get("cve_codigo"),
             "equipos": len(activos)}
+
+
+@router.post("/{cve_id}/comparar")
+def comparar(
+    cve_id: int,
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Vuelve a leer el aviso del CVE en GCVE y compara otra vez los equipos del inventario.
+    No toca textos escritos a mano ni los equipos ya revisados o que vinieron del Excel."""
+    try:
+        fila = _fila(db, cve_id)
+        if fila is None:
+            raise HTTPException(status_code=404, detail="Registro no encontrado")
+        r = actualizar_desde_gcve(db, fila, current.username)
+        db.commit()
+        item = _fila(db, cve_id)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _db_error(exc)
+    return {"item": item, **r}
 
 
 @router.post("/{cve_id}/estado")
@@ -807,7 +858,7 @@ def correlacionar_todo(
         "cves_revisados": len(r["detalle"]) + len(r["sin_producto"]),
         "cves_con_cambios": len(cambios),
         "nuevos": r["nuevos"], "actualizados": r["actualizados"], "retirados": r["retirados"],
-        "en_rango": r["en_rango"], "por_validar": r["por_validar"],
+        "en_rango": r["en_rango"], "por_validar": r["por_validar"], "no_afectados": r["no_afectados"],
         "detalle": sorted(cambios, key=lambda d: (-d["nuevos"], d["id_origen"] or "")),
         "sin_cambios": len(r["detalle"]) - len(cambios),
         "sin_producto": r["sin_producto"],
@@ -922,7 +973,7 @@ async def importar(
             importados.append(cve_id)
         # Los CVEs nuevos también se cruzan con el inventario (además de los equipos que trae la Observación).
         c = correlacionar(db, current.username, f"Importación de {file.filename}", cve_ids=importados)
-        resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar")}
+        resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "no_afectados")}
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

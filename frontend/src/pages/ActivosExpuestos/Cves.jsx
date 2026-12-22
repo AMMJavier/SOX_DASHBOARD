@@ -9,6 +9,7 @@ import NuevoCve from "../../components/ActivosExpuestos/NuevoCve";
 import RpaGcve from "../../components/ActivosExpuestos/RpaGcve";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "../../components/ActivosExpuestos/cveEstados";
 import { ErrorBox, Select } from "../../components/ActivosExpuestos/ui";
+import { partes } from "../../components/ActivosExpuestos/VersionesCve";
 import Pagination from "../../components/common/Pagination";
 import { getCves } from "../../services/activosExpuestos/activosExpuestosApi";
 import { formatDateTime } from "../../utils/dateTime";
@@ -22,7 +23,7 @@ const MOSTRAR_CORRELACION_MASIVA = false;
 const FILTER_KEYS = ["q", "estado", "criticidad", "aplicabilidad", "producto"];
 const PAGE_SIZE = 25;
 const COLUMNS = [
-  "ID", "CVE", "Servicio afectado", "Trama de versión afectada", "Versiones afectadas", "Versión corregida",
+  "ID", "CVE", "Servicio afectado", "Impacto", "Versiones afectadas", "Versión corregida",
   "Acción preventiva", "Remediación definitiva", "Estado", "Observación",
 ];
 
@@ -190,7 +191,7 @@ export default function Cves() {
           <p>
             {correlacion.equipos
               ? <>{correlacion.id_origen}: se correlacionó con <b>{correlacion.equipos} equipo(s)</b> del inventario que tienen {correlacion.producto}
-                  {" "}({correlacion.en_rango} en el rango afectado, {correlacion.por_validar} por validar).</>
+                  {" "}({correlacion.en_rango} afectado(s), {correlacion.por_validar} por confirmar, {correlacion.no_afectados ?? 0} no afectado(s)).</>
               : <>{correlacion.id_origen}: {correlacion.aviso}</>}
           </p>
           <button type="button" onClick={() => setCorrelacion(null)} className="shrink-0 text-xs font-semibold underline">Cerrar</button>
@@ -222,8 +223,11 @@ export default function Cves() {
                   <div className="mt-1"><CriticidadBadge value={r.criticidad} cvss={r.cvss} /></div>
                 </td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.servicio_afectado} /></td>
-                <td className="px-4 py-3 text-slate-700"><Corto value={r.trama_version_afectada} /></td>
-                <td className="px-4 py-3 text-slate-700"><Corto value={r.versiones_afectadas} /></td>
+                <td className="px-4 py-3 text-slate-700"><Corto value={r.impacto} /></td>
+                <td className="px-4 py-3 text-slate-700">
+                  <Corto value={partes(r.trama_version_afectada).join("\n")} />
+                  {r.versiones_afectadas && <p title={r.versiones_afectadas} className="mt-1 line-clamp-2 min-w-48 max-w-72 text-[11px] text-slate-500">En nuestros equipos: {r.versiones_afectadas}</p>}
+                </td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.version_corregida} /></td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.accion_preventiva} /></td>
                 <td className="px-4 py-3 text-slate-700"><Corto value={r.remediacion_definitiva} /></td>

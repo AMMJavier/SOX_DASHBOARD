@@ -344,7 +344,7 @@ def versiones_observadas(filas: List[dict], producto: str, rangos: List[dict]) -
 # Correlación automática de un CVE nuevo con los equipos del inventario
 # ---------------------------------------------------------------------------
 FUENTE_AUTOMATICA = "Inventario (automático)"
-EN_RANGO, POR_VALIDAR = "EN_RANGO", "POR_VALIDAR"
+EN_RANGO, POR_VALIDAR, NO_AFECTADO = "EN_RANGO", "POR_VALIDAR", "NO_AFECTADO"
 
 
 def rangos_desde_trama(texto: Optional[str]) -> List[dict]:
@@ -355,7 +355,7 @@ def rangos_desde_trama(texto: Optional[str]) -> List[dict]:
         # Paquetes de una distribución («anteriores a 11.10.0-12.el10_2 (Red Hat Enterprise Linux 10)»,
         # «RHEL 8: afectado, sin corrección publicada»): dependen del sistema operativo de cada equipo,
         # no se comparan con la versión del inventario.
-        if re.search(r"\(.*\)\s*$|sin corrección publicada|\.el\d", parte, re.IGNORECASE):
+        if re.search(r"\(.*\)\s*$|sin corrección publicada|:\s*no afectado\s*$|\.el\d", parte, re.IGNORECASE):
             continue
         m = re.search(rf"({_VERSION})\s*(?:–|—|-|to|hasta)\s*antes de\s*({_VERSION})", parte, re.IGNORECASE)
         if m:
@@ -377,31 +377,148 @@ def _texto_rango(r: dict) -> str:
     return f"anteriores a {r['hasta']}" if r.get("hasta") else f"desde {r.get('desde')}"
 
 
-def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict]) -> List[dict]:
+# Resultado por plataforma de los avisos de Red Hat (el paquete del inventario trae el sistema: «3.9.0-14.el7_5.8»).
+_EL_INSTALADO = re.compile(r"\.el(\d+)", re.IGNORECASE)
+_EL_PLATAFORMA = re.compile(r"Enterprise Linux(?:\s+[A-Za-z]+)*\s+(\d+)", re.IGNORECASE)
+
+
+def plataformas_desde_trama(texto: Optional[str]) -> List[dict]:
+    """[{nombre, mayor, afectado, corregida}] de las líneas por sistema operativo de la trama guardada."""
+    salida = []
+    for parte in re.split(r"[;\n]", texto or ""):
+        parte = parte.strip()
+        m = re.match(r"(?:.*?\s)?anteriores a (\S+) \((.+)\)$", parte, re.IGNORECASE)
+        if m:
+            nombre, afectado, corregida = m.group(2), True, m.group(1)
+        else:
+            m = re.match(r"(.+?):\s*(afectado, sin corrección publicada|no afectado)$", parte, re.IGNORECASE)
+            if not m:
+                continue
+            nombre, afectado, corregida = m.group(1), m.group(2).lower() != "no afectado", None
+        mayor = _EL_PLATAFORMA.search(nombre)
+        if mayor:
+            salida.append({"nombre": nombre, "mayor": mayor.group(1), "afectado": afectado, "corregida": corregida})
+    return salida
+
+
+def comparar_rpm(a: str, b: str) -> int:
+    """-1, 0 o 1 según el orden de versiones de rpm (12.9.el9_8 < 12.12.el9_8; 1.0~rc1 < 1.0)."""
+    def trozos(v):
+        return re.findall(r"\d+|[A-Za-z]+|~", re.sub(r"^\d+:", "", v.strip()))
+
+    # version y release se comparan por separado, como hace rpm
+    for pa, pb in zip(a.split("-", 1) + [""], b.split("-", 1) + [""]):
+        ta, tb = trozos(pa), trozos(pb)
+        for x, y in zip(ta, tb):
+            if x == y:
+                continue
+            if x == "~" or y == "~":
+                return -1 if x == "~" else 1
+            if x.isdigit() and y.isdigit():
+                if int(x) != int(y):
+                    return -1 if int(x) < int(y) else 1
+            elif x.isdigit() or y.isdigit():
+                return 1 if x.isdigit() else -1
+            else:
+                return -1 if x < y else 1
+        if len(ta) != len(tb):
+            resto = (ta if len(ta) > len(tb) else tb)[min(len(ta), len(tb))]
+            mayor = 1 if len(ta) > len(tb) else -1
+            return -mayor if resto == "~" else mayor
+    return 0
+
+
+def _segun_plataforma(paquete: str, producto: str, plataformas: List[dict]) -> Optional[Tuple[str, str]]:
+    """(confianza, motivo) comparando el paquete instalado con lo que publica el fabricante para su sistema.
+    None si el paquete no indica el sistema operativo."""
+    m = _EL_INSTALADO.search(paquete)
+    if not m or not plataformas:
+        return None
+    el = m.group(1)
+    relacion = f"Este equipo se relaciona con el CVE porque tiene {producto}"
+    afectado = f"Este equipo está afectado: tiene {producto} {paquete} en Red Hat {el}"
+    no_vulnerable = f"{relacion}, pero está con una versión no vulnerable ({paquete})."
+    duda = f"{relacion} versión {paquete}, pero falta confirmar si es vulnerable:"
+    suyas = [p for p in plataformas if p["mayor"] == el]
+    if not suyas:
+        motivo = f"{duda} el fabricante no indica nada sobre Red Hat {el}."
+        # Sistema más antiguo que todos los publicados, y los siguientes no están afectados.
+        mayores = sorted({int(p["mayor"]) for p in plataformas})
+        sanos = [n for n in mayores if not any(p["afectado"] for p in plataformas if int(p["mayor"]) == n)]
+        if sanos and int(el) < mayores[0] == sanos[0]:
+            motivo += f" Red Hat {' y '.join(map(str, sanos))}, más reciente{'s' if len(sanos) > 1 else ''}, no está{'n' if len(sanos) > 1 else ''} afectado{'s' if len(sanos) > 1 else ''}."
+        return POR_VALIDAR, motivo
+    if not any(p["afectado"] for p in suyas):
+        return NO_AFECTADO, f"{no_vulnerable} Según el fabricante, Red Hat {el} no está afectado."
+    if not all(p["afectado"] for p in suyas):
+        return POR_VALIDAR, f"{duda} el resultado cambia según la edición de Red Hat {el}."
+    fijas = [p["corregida"] for p in suyas if p["corregida"]]
+    if not fijas:
+        return EN_RANGO, f"{afectado}, que es vulnerable y aún no tiene corrección publicada."
+    anteriores = [f for f in fijas if comparar_rpm(paquete, f) < 0]
+    if len(anteriores) == len(fijas):
+        return EN_RANGO, f"{afectado}, anterior a la versión corregida {' / '.join(fijas)}."
+    if not anteriores and len(fijas) == len(suyas):
+        return NO_AFECTADO, f"{no_vulnerable} Es igual o posterior a la versión corregida {' / '.join(fijas)}."
+    return POR_VALIDAR, f"{duda} la versión corregida depende de la edición de Red Hat {el} ({' / '.join(fijas)})."
+
+
+def _ya_corregida(v: str, rangos: List[dict], trama: Optional[str]) -> Optional[str]:
+    """Rango que la versión ya superó: el de su misma rama, o todos. None si no se puede asegurar
+    (rama más antigua o alguna línea de la trama que no es un rango de versiones)."""
+    partes = [p for p in re.split(r"[;\n]", trama or "") if p.strip()]
+    if not rangos or len(partes) != len(rangos) or not all(r.get("hasta") for r in rangos) or any(_en_rango(v, r) for r in rangos):
+        return None
+    t = version_tupla(v)
+    superados = [r for r in rangos if t >= version_tupla(r["hasta"])]
+    rama = [r for r in superados if _rama(r["hasta"]) == _rama(v) and r["hasta"].count(".") >= 2]
+    if rama:
+        return _texto_rango(rama[-1])
+    return "; ".join(_texto_rango(r) for r in rangos[-4:]) if len(superados) == len(rangos) else None
+
+
+def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict],
+                             plataformas: Optional[List[dict]] = None, trama: Optional[str] = None) -> List[dict]:
     """Un activo por equipo que tiene el producto, con su IP y versión(es).
 
-    confianza EN_RANGO: alguna versión cae en la trama afectada. POR_VALIDAR: tiene el producto pero
-    su versión está fuera del rango, en una rama sin soporte o no hay trama con qué comparar."""
+    confianza: EN_RANGO (afectado), NO_AFECTADO (el fabricante lo descarta para su sistema o ya tiene la
+    corrección) o POR_VALIDAR (la información publicada no alcanza para decidir). Si el equipo tiene varios
+    paquetes, manda el peor resultado. La justificación dice siempre por qué."""
     por_equipo: Dict[str, dict] = {}
     for f, v in versiones_del_producto(filas, producto):
         clave = (f.get("equipo") or "").strip().lower()
         if not clave:
             continue
-        e = por_equipo.setdefault(clave, {"equipo": (f.get("equipo") or "").strip(), "ip": None, "versiones": set()})
+        e = por_equipo.setdefault(clave, {"equipo": (f.get("equipo") or "").strip(), "ip": None, "versiones": set(), "paquetes": {}})
         e["versiones"].add(v)
+        paquete = (f.get("version") or "").strip()
+        e["paquetes"][paquete] = (v, e["paquetes"].get(paquete, (v, 0))[1] + 1)
         e["ip"] = e["ip"] or (f.get("ip_principal") or "").strip() or None
     activos = []
     for e in sorted(por_equipo.values(), key=lambda x: x["equipo"].lower()):
         versiones = sorted(e["versiones"], key=version_tupla, reverse=True)
-        dentro = [(v, r) for v in versiones for r in rangos if _en_rango(v, r)]
-        if dentro:
-            v, r = dentro[0]
-            confianza = EN_RANGO
-            justificacion = f"{producto} {v} está dentro del rango afectado ({_texto_rango(r)})."
-        else:
-            confianza = POR_VALIDAR
-            justificacion = (f"Tiene {producto} {' / '.join(versiones)}, fuera del rango afectado o en una rama sin soporte: validar aplicabilidad."
-                             if rangos else f"Tiene {producto} {' / '.join(versiones)}; el CVE no tiene trama de versión para comparar: validar aplicabilidad.")
+        resultados = []
+        # Con la misma versión, primero el paquete más repetido (el principal, no una librería suelta).
+        for paquete, (v, _) in sorted(e["paquetes"].items(), key=lambda x: (version_tupla(x[1][0]), x[1][1], x[0]), reverse=True):
+            r = _segun_plataforma(paquete, producto, plataformas or [])
+            if r is None:
+                relacion = f"Este equipo se relaciona con el CVE porque tiene {producto}"
+                rango = next((x for x in rangos if _en_rango(v, x)), None)
+                superado = _ya_corregida(v, rangos, trama)
+                if rango:
+                    r = EN_RANGO, f"Este equipo está afectado: tiene {producto} {v}, dentro de las versiones afectadas ({_texto_rango(rango)})."
+                elif superado:
+                    r = NO_AFECTADO, f"{relacion}, pero está con una versión no vulnerable ({v}), posterior a las afectadas ({superado})."
+                elif rangos:
+                    r = POR_VALIDAR, (f"{relacion} versión {v}, pero falta confirmar si es vulnerable: esa versión no aparece "
+                                      "en los rangos publicados (puede ser una rama sin soporte).")
+                elif (trama or "").strip():
+                    r = POR_VALIDAR, (f"{relacion} versión {v}, pero falta confirmar si es vulnerable: las versiones afectadas "
+                                      "publicadas no se pueden comparar automáticamente con esta.")
+                else:
+                    r = POR_VALIDAR, f"{relacion} versión {v}, pero falta confirmar si es vulnerable: el CVE no indica versiones afectadas."
+            resultados.append(r)
+        confianza, justificacion = min(resultados, key=lambda r: (EN_RANGO, POR_VALIDAR, NO_AFECTADO).index(r[0]))
         activos.append({
             "equipo": e["equipo"][:200],
             "ip": (e["ip"] or None) and e["ip"][:100],

@@ -106,7 +106,7 @@ def graficos(db: Session = Depends(get_assets_db)):
                     SELECT MIN(TRIM(a.equipo)) AS equipo, COUNT(DISTINCT c.id) AS total,
                            COUNT(DISTINCT c.id) FILTER (WHERE c.estado = 'PENDIENTE') AS en_riesgo
                     FROM {CVE_ACTIVOS_TABLE} a JOIN {CVE_TABLE} c ON c.id = a.cve_id
-                    WHERE a.equipo IS NOT NULL AND TRIM(a.equipo) <> ''
+                    WHERE a.equipo IS NOT NULL AND TRIM(a.equipo) <> '' AND a.confianza <> 'NO_AFECTADO'
                     GROUP BY LOWER(TRIM(a.equipo))
                     ORDER BY COUNT(DISTINCT c.id) DESC, MIN(TRIM(a.equipo)) LIMIT 10""")],
             }

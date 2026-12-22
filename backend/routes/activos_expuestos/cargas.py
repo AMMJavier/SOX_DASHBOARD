@@ -124,7 +124,7 @@ async def cargar_archivo(
         # Los equipos nuevos o con aplicaciones nuevas se cruzan con los CVEs registrados.
         cambiados = [n for n, _ in nuevos.values()] + [n for n, _ in ampliados.values()]
         c = correlacionar_seguro(db, current.username, f"Carga de {file.filename}", equipos=cambiados)
-        resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "error") if k in c}
+        resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "no_afectados", "error") if k in c}
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

@@ -5,8 +5,8 @@ Se ejecuta cada vez que entra o cambia algo:
 - Inventario: carga por Excel, alta, edición o eliminación de una aplicación, edición del equipo.
 
 Para cada CVE con producto (uno de la lista o, si no, su nombre tal cual) se buscan los equipos que lo tienen y se guardan como
-activos con fuente «Inventario (automático)»: EN_RANGO si la versión cae en la trama afectada,
-POR_VALIDAR si no se puede asegurar. La aplicabilidad de cada activo queda PENDIENTE (la confirma
+activos con fuente «Inventario (automático)»: EN_RANGO si está afectado, NO_AFECTADO si el fabricante
+lo descarta para el sistema del equipo (o ya tiene la corrección), POR_VALIDAR si no se puede asegurar. La aplicabilidad de cada activo queda PENDIENTE (la confirma
 el analista). Nunca se tocan los activos que vinieron del Excel de seguimiento ni los ya revisados.
 """
 import json
@@ -40,7 +40,7 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
     ids = None if cve_ids is None else sorted({int(i) for i in cve_ids})
     claves = None if equipos is None else {equipo_key(e) for e in equipos if equipo_key(e)}
     resumen = {"cves": 0, "nuevos": 0, "actualizados": 0, "retirados": 0, "en_rango": 0, "por_validar": 0,
-               "detalle": [], "sin_producto": []}
+               "no_afectados": 0, "detalle": [], "sin_producto": []}
     if (ids is not None and not ids) or (claves is not None and not claves):
         return resumen
     cves = _cves(db, ids)
@@ -70,7 +70,9 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
                 SELECT equipo, ip_principal, aplicacion, version FROM {INVENTARIO_TABLE}
                 WHERE {condicion} AND version IS NOT NULL LIMIT 5000""", params)
         calculados = auto.activos_desde_inventario(inventario[producto], producto,
-                                                   auto.rangos_desde_trama(c.get("trama_version_afectada")))
+                                                   auto.rangos_desde_trama(c.get("trama_version_afectada")),
+                                                   auto.plataformas_desde_trama(c.get("trama_version_afectada")),
+                                                   c.get("trama_version_afectada"))
         if claves is not None:
             calculados = [a for a in calculados if equipo_key(a["equipo"]) in claves]
         ya = existentes.get(c["id"], {})
@@ -125,6 +127,7 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
         resumen["retirados"] += len(retirados)
         resumen["en_rango"] += sum(1 for a in nuevos if a["confianza"] == auto.EN_RANGO)
         resumen["por_validar"] += sum(1 for a in nuevos if a["confianza"] == auto.POR_VALIDAR)
+        resumen["no_afectados"] += sum(1 for a in nuevos if a["confianza"] == auto.NO_AFECTADO)
         resumen["detalle"].append({"cve_id": c["id"], "id_origen": c.get("id_origen"),
                                    "cve": c.get("cve_codigo") or c.get("nombre_alerta"),
                                    "producto": producto, "equipos": len(calculados),

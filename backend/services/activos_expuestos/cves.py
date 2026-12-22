@@ -41,7 +41,7 @@ EDITABLES = (
     "servicio_afectado", "producto_validado", "criticidad", "exposicion",
     "responsable_tecnico", "duenio_aplicacion", "trama_version_afectada",
     "versiones_afectadas", "version_corregida", "accion_preventiva",
-    "remediacion_definitiva", "observacion", "proximo_paso",
+    "remediacion_definitiva", "observacion", "proximo_paso", "impacto",
 )
 
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")

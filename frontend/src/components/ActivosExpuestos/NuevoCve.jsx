@@ -9,9 +9,10 @@ const CRITICIDADES = ["Crítica", "Alta", "Media", "Baja"];
 const ESTADOS_INICIALES = ["PENDIENTE", "EN_VALIDACION"];
 
 const CAMPOS_TEXTO = [
-  ["trama_version_afectada", "Trama de versión afectada"],
-  ["versiones_afectadas", "Versiones afectadas"],
-  ["version_corregida", "Versión corregida"],
+  ["impacto", "Impacto (una consecuencia por línea)"],
+  ["trama_version_afectada", "Versiones afectadas (una por línea)"],
+  ["versiones_afectadas", "Versiones en nuestros equipos"],
+  ["version_corregida", "Versión corregida (una por línea)"],
   ["accion_preventiva", "Acción preventiva"],
   ["remediacion_definitiva", "Remediación definitiva"],
   ["observacion", "Observación"],
@@ -184,8 +185,8 @@ export default function NuevoCve({ onClose, onCreated }) {
             </label>
             <p className="text-[11px] text-slate-500">
               Se busca en <a href={GCVE_URL} target="_blank" rel="noreferrer" className="font-semibold text-violet-700 underline">db.gcve.eu/vuln</a> y
-              se llenan solos nombre, producto, servicio, severidad, CVSS, trama y versión corregida; las versiones
-              afectadas salen del inventario. Revise los valores antes de guardar.
+              se llenan solos nombre, producto, servicio, severidad, CVSS, impacto, versiones afectadas y versión corregida;
+              las versiones en nuestros equipos salen del inventario. Revise los valores antes de guardar.
             </p>
             {sugerido && (
               <div className="space-y-1 text-xs text-slate-600">
@@ -243,7 +244,7 @@ export default function NuevoCve({ onClose, onCreated }) {
           {CAMPOS_TEXTO.map(([k, text]) => (
             <label key={k} className="space-y-1 sm:col-span-2">
               {label(k, text)}
-              <textarea rows={k === "observacion" ? 4 : 2} value={form[k]} onChange={set(k)} disabled={bloqueado} className={inputCls} />
+              <textarea rows={k === "observacion" ? 4 : Math.min(8, Math.max(2, String(form[k]).split("\n").length))} value={form[k]} onChange={set(k)} disabled={bloqueado} className={inputCls} />
             </label>
           ))}
           <div className="flex justify-end gap-2 sm:col-span-2">

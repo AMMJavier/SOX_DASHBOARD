@@ -184,23 +184,37 @@ def sin_correccion(entradas: Iterable[dict]) -> List[str]:
             if (a.get("defaultStatus") or "").lower() == "affected" and not a.get("versions") and (a.get("product") or "").strip()]
 
 
-def texto_rangos(producto: str, rs: List[dict], pendientes: Optional[List[str]] = None) -> Tuple[str, str]:
-    """(trama de versión afectada, versión corregida). «desde X» sin fin se muestra como «X y posteriores».
-    Los paquetes de una distribución llevan la plataforma entre paréntesis."""
+def no_afectados(entradas: Iterable[dict]) -> List[str]:
+    """Plataformas que el fabricante declara no afectadas (p. ej. «Red Hat Enterprise Linux 7»)."""
+    return [a["product"].strip() for a in entradas
+            if (a.get("defaultStatus") or "").lower() == "unaffected" and not a.get("versions") and (a.get("product") or "").strip()]
+
+
+def cwes(registro: dict) -> List[str]:
+    return [d["cweId"] for p in registro.get("containers", {}).get("cna", {}).get("problemTypes") or []
+            for d in p.get("descriptions") or [] if d.get("cweId")]
+
+
+def texto_rangos(producto: str, rs: List[dict], pendientes: Optional[List[str]] = None,
+                 excluidos: Optional[List[str]] = None) -> Tuple[str, str]:
+    """(versiones afectadas según el fabricante, versión corregida), un ítem por línea. «desde X» sin fin
+    se muestra como «X y posteriores». Los paquetes de una distribución llevan la plataforma entre paréntesis."""
     con_fin = [r for r in rs if r["hasta"] and not r.get("plataforma")]
     trama, corregida = auto._texto_rangos(producto, con_fin)
-    partes = [trama] if trama else []
+    partes = trama.split("; ") if trama else []
     abiertos = [f"{r['desde']} y posteriores" for r in rs if not r["hasta"] and r["desde"]]
     distro = [r for r in rs if r.get("plataforma")]
     partes += abiertos
     partes += [f"anteriores a {r['hasta']} ({r['plataforma']})" for r in distro]
-    partes += [f"{p}: afectado, sin corrección publicada" for p in (pendientes or [])]
     if partes and not trama:
         partes[0] = f"{producto} {partes[0]}"
+    partes += [f"{p}: afectado, sin corrección publicada" for p in (pendientes or [])]
+    if distro or pendientes:  # solo tiene sentido junto a otras plataformas del mismo paquete
+        partes += [f"{p}: no afectado" for p in (excluidos or [])]
     if distro:
-        fijas = " / ".join(f"{r['hasta']} ({r['plataforma']})" for r in distro)
-        corregida = f"{corregida}; {fijas}" if corregida else f"{producto} {fijas} o posterior"
-    return "; ".join(partes), corregida
+        fijas = [f"{producto} {r['hasta']} o posterior ({r['plataforma']})" for r in distro]
+        corregida = "\n".join(([corregida] if corregida else []) + fijas)
+    return "\n".join(partes), corregida
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +232,17 @@ def _por_puntaje(score: float) -> Optional[str]:
     if score >= 4:
         return "Media"
     return "Baja" if score > 0 else None
+
+
+def vector_cvss(registro: dict) -> str:
+    """Vector CVSS (fabricante primero, luego CISA), para deducir el impacto."""
+    cont = registro.get("containers", {})
+    for c in [cont.get("cna", {})] + list(cont.get("adp") or []):
+        for clave in _PREFERENCIA:
+            for m in c.get("metrics") or []:
+                if isinstance(m.get(clave), dict) and m[clave].get("vectorString"):
+                    return m[clave]["vectorString"]
+    return ""
 
 
 def severidad(registro: dict) -> Tuple[Optional[float], Optional[str], Optional[str]]:

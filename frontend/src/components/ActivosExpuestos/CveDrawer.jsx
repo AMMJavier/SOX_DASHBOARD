@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, Save, Trash2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react";
 
-import { cambiarEstadoCve, deleteCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
+import { cambiarEstadoCve, compararCve, deleteCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
 import { readStoredUser } from "../../services/authSession";
 import { formatDateTime } from "../../utils/dateTime";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
 import { textoCorrelacion } from "./correlacionTexto";
+import VersionesCve, { ImpactoCve } from "./VersionesCve";
 
 const FUENTE_AUTOMATICA = "Inventario (automático)";
 
@@ -30,9 +31,10 @@ const isUrl = (v) => /^https?:\/\//i.test(String(v || ""));
 const EDIT_FIELDS = [
   ["servicio_afectado", "Servicio afectado"],
   ["producto_validado", "Producto validado"],
-  ["trama_version_afectada", "Trama de versión afectada"],
-  ["versiones_afectadas", "Versiones afectadas"],
-  ["version_corregida", "Versión corregida"],
+  ["impacto", "Impacto (una consecuencia por línea)"],
+  ["trama_version_afectada", "Versiones afectadas (una por línea)"],
+  ["versiones_afectadas", "Versiones en nuestros equipos"],
+  ["version_corregida", "Versión corregida (una por línea)"],
   ["accion_preventiva", "Acción preventiva"],
   ["remediacion_definitiva", "Remediación definitiva"],
   ["observacion", "Observación"],
@@ -43,6 +45,13 @@ const EDIT_FIELDS = [
   ["proximo_paso", "Próximo paso / bloqueo"],
 ];
 const SHORT_FIELDS = new Set(["criticidad", "exposicion", "responsable_tecnico", "duenio_aplicacion", "producto_validado"]);
+
+// Resultado de comparar cada equipo con las versiones afectadas del CVE.
+const CONFIANZA = {
+  EN_RANGO: ["Afectado", "bg-red-100 text-red-700"],
+  POR_VALIDAR: ["Por confirmar", "bg-amber-100 text-amber-800"],
+  NO_AFECTADO: ["No afectado", "bg-emerald-100 text-emerald-700"],
+};
 
 // Marcar como mitigado (verde o amarillo) exige evidencia; el backend lo valida igual.
 const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
@@ -296,9 +305,8 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2">
                   <Dato label="Servicio afectado" value={item.servicio_afectado} wide />
-                  <Dato label="Trama de versión afectada" value={item.trama_version_afectada} wide />
-                  <Dato label="Versiones afectadas" value={item.versiones_afectadas} />
-                  <Dato label="Versión corregida" value={item.version_corregida} />
+                  <ImpactoCve texto={item.impacto} />
+                  <VersionesCve item={item} />
                   <Dato label="Acción preventiva" value={item.accion_preventiva} wide />
                   <Dato label="Remediación definitiva" value={item.remediacion_definitiva} wide />
                   <Dato label="Observación" value={item.observacion} wide />
@@ -369,15 +377,31 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
               </form>
             </Section>
 
-            <Section title={`Activos correlacionados (${data.activos.length})`}>
+            <Section title={`Activos correlacionados (${data.activos.length})`}
+              right={!soloLectura && (
+                <button type="button" disabled={!!busy} title="Lee otra vez el aviso del fabricante y compara los equipos del inventario"
+                  onClick={() => run("comparar", () => compararCve(item.id), (r) => r.aviso ?? "Equipos comparados de nuevo con las versiones afectadas.")}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                  <RefreshCw size={14} className={busy === "comparar" ? "animate-spin" : ""} /> {busy === "comparar" ? "Comparando…" : "Volver a comparar"}
+                </button>
+              )}>
               {data.activos.length === 0 ? (
                 <p className="text-sm text-slate-500">Sin activos relacionados en el seguimiento.</p>
               ) : (
                 <div className="overflow-x-auto">
                   {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
                     <p className="mb-2 text-xs text-slate-500">
-                      Los marcados «Inventario (automático)» se buscaron en el inventario al crear el CVE, por producto y versión.
-                      Confirme la aplicabilidad antes de cerrar el CVE.
+                      Los marcados «Inventario (automático)» se compararon con las versiones afectadas del CVE. «Afectado» y
+                      «No afectado» salen de lo que publica el fabricante; «Por confirmar» es cuando esa información no alcanza.
+                    </p>
+                  )}
+                  {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
+                    <p className="mb-2 flex flex-wrap gap-2 text-xs font-semibold">
+                      {Object.entries(CONFIANZA).map(([k, [texto, cls]]) => (
+                        <span key={k} className={`rounded-full px-2 py-0.5 ${cls}`}>
+                          {texto}: {data.activos.filter((a) => a.fuente_deteccion === FUENTE_AUTOMATICA && a.confianza === k).length}
+                        </span>
+                      ))}
                     </p>
                   )}
                   <table className="w-full text-left text-xs">
@@ -412,8 +436,8 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
                             {a.fuente_deteccion === FUENTE_AUTOMATICA ? (
                               <>
                                 <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                  a.confianza === "EN_RANGO" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
-                                  {a.confianza === "EN_RANGO" ? "En rango afectado" : "Por validar"}
+                                  (CONFIANZA[a.confianza] ?? CONFIANZA.POR_VALIDAR)[1]}`}>
+                                  {(CONFIANZA[a.confianza] ?? CONFIANZA.POR_VALIDAR)[0]}
                                 </span>
                                 <span className="block text-[11px] text-slate-500">Inventario (automático)</span>
                                 {a.justificacion && <span className="block max-w-xs text-[11px] text-slate-500">{a.justificacion}</span>}

@@ -80,6 +80,7 @@ esperadas = {
     ("GET", "/activos-expuestos/cves/{cve_id}"),
     ("PATCH", "/activos-expuestos/cves/{cve_id}"),
     ("DELETE", "/activos-expuestos/cves/{cve_id}"),
+    ("POST", "/activos-expuestos/cves/{cve_id}/comparar"),
     ("POST", "/activos-expuestos/cves/{cve_id}/estado"),
     ("POST", "/activos-expuestos/cves/{cve_id}/correlacion"),
     ("POST", "/activos-expuestos/cves/importar"),
@@ -170,6 +171,10 @@ if db is not None:
         from routes.activos_expuestos import cves as cves_routes
 
         sin_cve = dict(q=None, estado=None, criticidad=None, aplicabilidad=None, correlacion=None, producto=None, vista=None)
+        columna = db.execute(cves_routes.text("SELECT COUNT(*) FROM information_schema.columns "
+                                              "WHERE table_name = 'expuestos_cves' AND column_name = 'impacto'")).scalar()
+        (ok if columna else falla)("columna impacto creada" if columna else
+                                   "falta ejecutar sql/postgres/activos_expuestos_cves_impacto.sql (Impacto)")
         r = cves_routes.listar(**sin_cve, page=1, page_size=5, db=db)
         ok(f"GET /cves -> {r['total']} filas, por estado {r['estadisticas']['por_estado']}")
         r = cves_routes.listar(**{**sin_cve, "q": "php", "vista": "pendientes"}, page=1, page_size=5, db=db)
