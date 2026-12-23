@@ -9,6 +9,7 @@ from models import Usuario
 from services.activos_expuestos.archivo_reader import TABLE_COLUMNS, ArchivoError, leer_archivo
 from services.activos_expuestos.repository import TABLE, equipo_key, log_events, rows
 
+from services.activos_expuestos import reemplazo
 from services.activos_expuestos.correlacion import correlacionar_seguro
 
 from .common import db_error
@@ -29,6 +30,16 @@ def _norm(value) -> str:
 def app_key(r: dict) -> tuple:
     """Identifica una aplicación instalada: equipo + aplicación + versión + ruta."""
     return (equipo_key(r.get("equipo")), _norm(r.get("aplicacion")), _norm(r.get("version")), _norm(r.get("ruta")))
+
+
+async def _leer(file: UploadFile) -> dict:
+    content = await file.read(MAX_BYTES + 1)
+    if len(content) > MAX_BYTES:
+        raise HTTPException(status_code=413, detail="El archivo supera 50 MB")
+    try:
+        return leer_archivo(file.filename, content)
+    except ArchivoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _lista(d: dict) -> list:
@@ -53,14 +64,7 @@ async def cargar_archivo(
       otros datos de red, se avisa en el resumen para editarlos con el lápiz del inventario.
     - Cada equipo con filas nuevas queda en el historial como CARGA.
     - Todo ocurre en una sola transacción: si algo falla, la tabla queda como estaba."""
-    content = await file.read(MAX_BYTES + 1)
-    if len(content) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail="El archivo supera 50 MB")
-    try:
-        data = leer_archivo(file.filename, content)
-    except ArchivoError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
+    data = await _leer(file)
     registros = [{c: r.get(c) for c in TABLE_COLUMNS} for r in data["registros"]]
     try:
         if not simular:
@@ -125,6 +129,83 @@ async def cargar_archivo(
         cambiados = [n for n, _ in nuevos.values()] + [n for n, _ in ampliados.values()]
         c = correlacionar_seguro(db, current.username, f"Carga de {file.filename}", equipos=cambiados)
         resumen["correlacion"] = {k: c[k] for k in ("cves", "nuevos", "en_rango", "por_validar", "no_afectados", "error") if k in c}
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise db_error(exc)
+    return resumen
+
+
+@router.post("/cargas/reemplazar")
+async def reemplazar_inventario(
+    file: UploadFile = File(...),
+    simular: bool = Query(default=False, description="Solo compara el archivo con el inventario, sin escribir en la base"),
+    db: Session = Depends(get_assets_db),
+    current: Usuario = Depends(get_current_user),
+):
+    """Sobrescribe todo el inventario: queda exactamente lo que trae el archivo.
+
+    - Los equipos que ya estaban toman el nombre, dominio, WAF, IPs y aplicaciones del archivo; los que
+      no vienen en el archivo se quitan.
+    - Un equipo renombrado se reconoce por su IP y sus aplicaciones: conserva sus CVEs y su revisión.
+    - Si el archivo no trae Comentario (o la celda está vacía), se conservan los de las aplicaciones que siguen.
+    - Cada cambio queda en el historial. Todo ocurre en una sola transacción."""
+    data = await _leer(file)
+    columnas = data["resumen"]["columnas_cargadas"]
+    faltan = [c for c in reemplazo.OBLIGATORIAS if c not in columnas]
+    if faltan:
+        raise HTTPException(status_code=400, detail=(
+            f"Para reemplazar el inventario el archivo debe traer todas las columnas. Faltan: {', '.join(faltan)}"))
+    registros, vistas = [], set()
+    for r in data["registros"]:
+        k = app_key(r)
+        if k not in vistas:
+            vistas.add(k)
+            registros.append({c: r.get(c) for c in TABLE_COLUMNS})
+    if not registros:
+        raise HTTPException(status_code=400, detail="El archivo no trae equipos: no se reemplaza el inventario")
+
+    try:
+        if not simular:
+            db.execute(text(f"LOCK TABLE {TABLE} IN SHARE ROW EXCLUSIVE MODE"))
+        actuales = rows(db, f"SELECT {', '.join(TABLE_COLUMNS)} FROM {TABLE} ORDER BY id")
+        comp = reemplazo.comparar(actuales, registros)
+        habia = sum(1 for r in actuales if r["comentario"])
+        conservados, cambiados = reemplazo.conservar_comentarios(comp, registros)
+        # Igual fila por fila: no hay nada que guardar (por ejemplo, el mismo archivo otra vez).
+        fila = lambda r: tuple(r[c] or "" for c in TABLE_COLUMNS)  # noqa: E731
+        sin_cambios = sorted(map(fila, actuales)) == sorted(map(fila, registros))
+        resumen = {
+            **data["resumen"],
+            "modo": "reemplazar",
+            "archivo": file.filename,
+            "simulado": simular,
+            "sin_cambios": sin_cambios,
+            "equipos_antes": len(comp["antes"]),
+            "equipos_despues": len(comp["ahora"]),
+            "filas_antes": len(actuales),
+            "filas_despues": len(registros),
+            "filas_repetidas": len(data["registros"]) - len(registros),
+            "renombrados": comp["renombrados"],
+            "nuevos": [{"equipo": e["nombre"], "ip": e["red"]["ip_principal"], "filas": e["filas"]} for e in comp["nuevos"]],
+            "retirados": [{"equipo": e["nombre"], "ip": e["red"]["ip_principal"], "filas": e["filas"]} for e in comp["retirados"]],
+            "cambios_red": comp["cambios_red"],
+            "comentarios_conservados": conservados,
+            "comentarios_perdidos": habia - conservados - cambiados,
+        }
+        if simular or sin_cambios:
+            db.rollback()
+            return resumen
+
+        db.execute(text(f"DELETE FROM {TABLE}"))
+        for i in range(0, len(registros), _CHUNK):
+            db.execute(insert(_tabla), registros[i:i + _CHUNK])
+        log_events(db, reemplazo.eventos(comp, current.username, file.filename))
+        reemplazo.renombrar_en_cves(db, comp)
+        c = correlacionar_seguro(db, current.username, f"Reemplazo del inventario con {file.filename}")
+        reemplazo.actualizar_ip_en_cves(db)
+        resumen["correlacion"] = {k: c[k] for k in (
+            "cves", "nuevos", "actualizados", "retirados", "en_rango", "por_validar", "no_afectados", "error") if k in c}
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

@@ -74,12 +74,13 @@ export const deleteFila = (id) => request(`/inventario/${id}`, { method: "DELETE
 
 /**
  * POST /activos-expuestos/cargas — agrega un .xlsx o .csv (delimitador detectado por el backend).
- * Los equipos que ya existen en la tabla se omiten. simular=true solo lee el archivo.
+ * Las aplicaciones que ya existen se omiten. simular=true solo lee el archivo.
+ * reemplazar=true sobrescribe todo el inventario con el archivo (POST /cargas/reemplazar).
  */
-export function uploadArchivo(file, { simular = false } = {}) {
+export function uploadArchivo(file, { simular = false, reemplazar = false } = {}) {
   const form = new FormData();
   form.append("file", file);
-  return request(`/cargas${buildQuery({ simular: simular ? "true" : "" })}`, { method: "POST", body: form });
+  return request(`/cargas${reemplazar ? "/reemplazar" : ""}${buildQuery({ simular: simular ? "true" : "" })}`, { method: "POST", body: form });
 }
 
 /** GET /activos-expuestos/historial — un renglón por equipo con su último movimiento. */

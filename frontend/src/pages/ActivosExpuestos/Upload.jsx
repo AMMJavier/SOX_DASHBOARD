@@ -4,10 +4,10 @@ import { History, Server } from "lucide-react";
 import CargaArchivo from "../../components/ActivosExpuestos/CargaArchivo";
 
 const REGLAS = [
-  "Se puede cargar las veces que sea necesario: la tabla no se borra.",
-  "Se compara aplicación por aplicación: si el mismo equipo ya tiene esa aplicación con la misma versión y ruta, la fila se omite; si no, se ingresa. Nada se sobrescribe ni se duplica.",
-  "Así, un equipo que ya existe recibe solo sus aplicaciones nuevas (por ejemplo, otra versión), con el dominio, WAF e IPs que ya tiene en el inventario.",
-  "Cada equipo con aplicaciones nuevas queda en el historial de cambios.",
+  "Agregar: se puede cargar las veces que sea necesario; la tabla no se borra. Se compara aplicación por aplicación: si el mismo equipo ya tiene esa aplicación con la misma versión y ruta, la fila se omite; si no, se ingresa. Nada se sobrescribe ni se duplica.",
+  "Al agregar, un equipo que ya existe recibe solo sus aplicaciones nuevas (por ejemplo, otra versión), con el dominio, WAF e IPs que ya tiene en el inventario.",
+  "Reemplazar todo el inventario: queda exactamente lo que trae el archivo. Los equipos toman el nombre, dominio, WAF, IPs y aplicaciones del archivo, y los que no vienen se quitan. Un equipo renombrado conserva sus CVEs.",
+  "Los cambios de cada equipo quedan en el historial.",
   "Columnas: Equipo (obligatoria), Dominio, IP WAF, IP Publica, IP principal, Aplicación, Versión, Fabricante, Tipo, Ruta y Comentario. El orden no importa y las demás columnas se ignoran.",
   "Antes de guardar se muestra una vista previa; si algo falla durante la carga, la tabla queda como estaba.",
 ];

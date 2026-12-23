@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-
 import { uploadArchivo } from "../../services/activosExpuestos/activosExpuestosApi";
 import { ErrorBox } from "./ui";
 import { textoCorrelacion } from "./correlacionTexto";
+import ResumenReemplazo from "./ResumenReemplazo";
 
 const fmt = (n) => Number(n ?? 0).toLocaleString("es-EC");
 
@@ -81,10 +82,17 @@ function Resumen({ r }) {
   );
 }
 
+const MODOS = [
+  { key: "agregar", label: "Agregar", texto: "Ingresa solo lo que falta. No cambia ni quita lo que ya está." },
+  { key: "reemplazar", label: "Reemplazar todo el inventario",
+    texto: "Sobrescribe nombres, dominios, WAF, IPs y aplicaciones con lo que trae el archivo. Lo que no viene en el archivo se quita." },
+];
+
 /**
  * Carga de .xlsx o .csv en aplicaciones_expuestas_activos (se puede repetir n veces).
  * 1) Al elegir el archivo se simula la carga y se muestra qué aplicaciones entran y cuáles ya existen.
  * 2) Con "Confirmar carga" se ingresan solo las aplicaciones nuevas (equipo + aplicación + versión + ruta).
+ * En modo "reemplazar" el inventario queda igual al archivo; se pide marcar una casilla antes de guardar.
  */
 export default function CargaArchivo({ onLoaded }) {
   const inputRef = useRef(null);
@@ -93,22 +101,27 @@ export default function CargaArchivo({ onLoaded }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [modo, setModo] = useState("agregar");
+  const [aceptado, setAceptado] = useState(false);
+  const reemplazar = modo === "reemplazar";
 
   const reset = () => {
     setFile(null);
     setPreview(null);
+    setAceptado(false);
     if (inputRef.current) inputRef.current.value = "";
   };
 
-  const pick = async (selected) => {
+  const pick = async (selected, m = modo) => {
     if (!selected) return;
     setBusy("simular");
     setError("");
     setResult(null);
     setPreview(null);
+    setAceptado(false);
     setFile(selected);
     try {
-      setPreview(await uploadArchivo(selected, { simular: true }));
+      setPreview(await uploadArchivo(selected, { simular: true, reemplazar: m === "reemplazar" }));
     } catch (err) {
       setError(err.message);
       reset();
@@ -117,12 +130,19 @@ export default function CargaArchivo({ onLoaded }) {
     }
   };
 
+  const cambiarModo = (m) => {
+    if (m === modo || busy) return;
+    setModo(m);
+    setResult(null);
+    if (file) pick(file, m); // mismo archivo, otra vista previa
+  };
+
   const confirm = async () => {
-    if (!file || busy) return;
+    if (!file || busy || (reemplazar && !aceptado)) return;
     setBusy("cargar");
     setError("");
     try {
-      const r = await uploadArchivo(file);
+      const r = await uploadArchivo(file, { reemplazar });
       setResult(r);
       reset();
       onLoaded?.(r);
@@ -135,6 +155,20 @@ export default function CargaArchivo({ onLoaded }) {
 
   return (
     <div className="space-y-4">
+      <div role="radiogroup" aria-label="Qué hacer con el archivo" className="grid gap-3 md:grid-cols-2">
+        {MODOS.map((m) => (
+          <label key={m.key} className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 ${
+            modo === m.key ? "border-rose-500 bg-rose-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+            <input type="radio" name="modo-carga" value={m.key} checked={modo === m.key} disabled={!!busy}
+              onChange={() => cambiarModo(m.key)} className="mt-1 accent-rose-600" />
+            <span>
+              <span className="block text-sm font-bold text-slate-900">{m.label}</span>
+              <span className="mt-0.5 block text-xs text-slate-600">{m.texto}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <FileSpreadsheet className="shrink-0 text-emerald-600" size={30} />
         <div className="min-w-56 flex-1">
@@ -164,12 +198,25 @@ export default function CargaArchivo({ onLoaded }) {
               <X size={18} />
             </button>
           </div>
-          <Resumen r={preview} />
+          {reemplazar ? <ResumenReemplazo r={preview} /> : <Resumen r={preview} />}
+          {reemplazar && !preview.sin_cambios && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+              <input type="checkbox" checked={aceptado} disabled={!!busy} onChange={(e) => setAceptado(e.target.checked)} className="mt-0.5 accent-red-600" />
+              <span>Entiendo que el inventario actual ({fmt(preview.filas_antes)} aplicaciones) se sobrescribe con este archivo.</span>
+            </label>
+          )}
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
             <button type="button" onClick={reset} disabled={!!busy}
               className="rounded-xl border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               Cancelar
             </button>
+            {reemplazar ? (
+              <button type="button" onClick={confirm} disabled={!!busy || !aceptado || preview.sin_cambios}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                <Upload size={16} />
+                {busy === "cargar" ? "Reemplazando…" : preview.sin_cambios ? "No hay cambios" : "Reemplazar inventario"}
+              </button>
+            ) : (
             <button type="button" onClick={confirm} disabled={!!busy || !preview.filas_insertadas}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
               <Upload size={16} />
@@ -177,6 +224,7 @@ export default function CargaArchivo({ onLoaded }) {
                 ? `Confirmar carga de ${fmt(preview.filas_insertadas)} aplicación(es)`
                 : "No hay aplicaciones nuevas"}
             </button>
+            )}
           </div>
         </div>
       )}
@@ -185,12 +233,16 @@ export default function CargaArchivo({ onLoaded }) {
         <div className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
           <p className="flex items-center gap-2 font-bold text-emerald-700">
             <CheckCircle2 size={19} />
-            {result.archivo}: {fmt(result.filas_insertadas)} aplicación(es) ingresadas ({fmt(result.equipos_nuevos)} equipo(s) nuevos, {fmt(result.equipos_ampliados)} existentes con aplicaciones nuevas).
+            {result.modo === "reemplazar"
+              ? result.sin_cambios
+                ? `${result.archivo}: el inventario ya estaba igual; no se cambió nada.`
+                : `${result.archivo}: inventario reemplazado. Quedan ${fmt(result.equipos_despues)} equipos y ${fmt(result.filas_despues)} aplicaciones.`
+              : `${result.archivo}: ${fmt(result.filas_insertadas)} aplicación(es) ingresadas (${fmt(result.equipos_nuevos)} equipo(s) nuevos, ${fmt(result.equipos_ampliados)} existentes con aplicaciones nuevas).`}
           </p>
           {result.correlacion && (
             <p className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">{textoCorrelacion(result.correlacion)}</p>
           )}
-          <Resumen r={result} />
+          {result.modo === "reemplazar" ? <ResumenReemplazo r={result} /> : <Resumen r={result} />}
         </div>
       )}
     </div>
