@@ -9,7 +9,6 @@ import Upload from "../pages/Assets/Upload";
 import Inventory from "../pages/Assets/Inventory";
 import Locations from "../pages/Assets/Locations";
 import Logs from "../pages/Assets/Logs";
-import Users from "../pages/Admin/Users";
 
 const ASSETS_ACCESS = ["administrador", "assets_admin", "assets_viewer"];
 
@@ -49,7 +48,8 @@ export const assetsRoutes = (
       element={<Logs />}
     />
 
-    <Route path="users" element={<PrivateRoute allowedRoles={["assets_admin"]}><Users /></PrivateRoute>} />
+    {/* Ruta antigua: los usuarios se administran desde el portal. */}
+    <Route path="users" element={<Navigate to="/users" replace />} />
 
     <Route
       path="upload"

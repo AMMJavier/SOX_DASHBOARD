@@ -104,6 +104,23 @@ class UsuarioAdminResponse(BaseModel):
 class UsuarioEstadoRequest(BaseModel):
     activo: bool
 
+
+class UsuarioRolRequest(BaseModel):
+    rol: Literal["administrador", "gerencial", "desarrollador", "assets_admin", "assets_viewer"]
+
+
+class PersonaLdapResponse(BaseModel):
+    usuario: str
+    nombre: str
+    correo: Optional[str] = None
+    cargo: str = ""
+    departamento: str = ""
+    registrado: bool = False
+    # Solo se informan si quien busca puede administrar ese rol.
+    rol: Optional[str] = None
+    activo: Optional[int] = None
+
+
 class ResetUserPasswordRequest(BaseModel):
     # Mismo nombre que envía el frontend (usersService.resetUserPassword) y que lee auth/users.py.
     password_nueva: str = Field(min_length=8)

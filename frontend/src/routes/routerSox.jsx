@@ -29,7 +29,6 @@ import InternalAuditLog from "../pages/SOX/Control_7/internas/InternalAuditLog";
 import Overview from "../pages/SOX/Overview";
 
 // Configuración SOX
-import Users from "../pages/Admin/Users";
 
 const STANDARD_ROLES = [
   "administrador",
@@ -52,9 +51,6 @@ function ProtectedSoxLayout({ roles = STANDARD_ROLES }) {
 
 export const soxRoutes = (
   <>
-    {/* Rutas antiguas: ahora viven dentro del layout del Control 7 (con sidebar). */}
-    <Route path="/admin/users" element={<Navigate to="/SOX/Controls/Control_7/users" replace />} />
-
     {/* RESUMEN GENERAL: estado de todos los controles */}
     <Route path="/SOX" element={<ProtectedSoxLayout />}>
       <Route path="resumen" element={<Overview />} />
@@ -207,10 +203,8 @@ export const soxRoutes = (
         element={<PrivateRoute allowedRoles={["administrador", "desarrollador"]}><UnparametrizedVpnsPage /></PrivateRoute>}
       />
 
-      <Route
-        path="users"
-        element={<PrivateRoute allowedRoles={["administrador"]}><Users /></PrivateRoute>}
-      />
+      {/* Ruta antigua: los usuarios se administran desde el portal. */}
+      <Route path="users" element={<Navigate to="/users" replace />} />
 
       {/* VPN internas (LDAP RDP / Aplicaciones): gerente o administración según el rol */}
       <Route

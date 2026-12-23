@@ -10,6 +10,7 @@ import PrivateRoute from "./PrivateRoute";
 // Páginas globales
 import Login from "../pages/Login";
 import ModuleSelector from "../pages/ModuleSelector";
+import Users from "../pages/Admin/Users";
 
 // Routers independientes
 import { soxRoutes } from "./routerSox";
@@ -45,6 +46,17 @@ export default function AppRouter() {
             </PrivateRoute>
           }
         />
+
+        {/* USUARIOS Y ACCESOS: se abre desde la barra superior del portal */}
+        <Route
+          path="/users"
+          element={
+            <PrivateRoute allowedRoles={["administrador", "assets_admin"]}>
+              <Users />
+            </PrivateRoute>
+          }
+        />
+        <Route path="/admin/users" element={<Navigate to="/users" replace />} />
 
         {/* MÓDULOS  */}
         {soxRoutes}

@@ -20,6 +20,17 @@ export async function setUserActive(id, activo) {
   return data;
 }
 
+export async function setUserRole(id, rol) {
+  const { data } = await api.patch(`/usuarios/${id}/rol`, { rol });
+  return data;
+}
+
+/** Personas activas de LDAP por nombre o cuenta; indica cuáles ya están registradas. */
+export async function searchLdapPeople(q) {
+  const { data } = await api.get("/usuarios/ldap/buscar", { params: { q } });
+  return data;
+}
+
 export async function deleteUser(id) {
   await api.delete(`/usuarios/${id}`);
 }

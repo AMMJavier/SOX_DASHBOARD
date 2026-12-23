@@ -116,7 +116,7 @@ export default function Sidebar() {
         />
 
         {canManageAssets && (
-          <MenuItem to="/assets/users" icon={Users} label="Administrar usuarios" />
+          <MenuItem to="/users" icon={Users} label="Administrar usuarios" />
         )}
         <button type="button" onClick={logout} className="w-full rounded-lg border border-white/30 px-3 py-2 text-left text-sm hover:bg-white/10">Cerrar sesión</button>
 

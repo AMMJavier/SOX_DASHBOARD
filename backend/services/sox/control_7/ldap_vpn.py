@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import logging
 import os
 import ssl
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -418,18 +419,35 @@ def find_person(username):
 
 
 SEARCH_LIMIT = 20
+_TILDES = {"a": "á", "e": "é", "i": "í", "o": "ó", "u": "ú"}
+
+
+def _word_variants(word):
+    """La palabra tal cual, sin tildes y con las combinaciones posibles de una tilde y una ñ.
+
+    LDAP no siempre iguala "Ines" con "Inés" ni "Nunez" con "Núñez": se buscan todas las formas.
+    """
+    plain = "".join(c for c in unicodedata.normalize("NFD", word.lower()) if unicodedata.category(c) != "Mn")
+    bases = [plain] + [plain[:i] + "ñ" + plain[i + 1:] for i, c in enumerate(plain) if c == "n"]
+    variants = [word.lower()]
+    for base in bases:
+        variants.append(base)
+        variants += [base[:i] + _TILDES[c] + base[i + 1:] for i, c in enumerate(base) if c in _TILDES]
+    return list(dict.fromkeys(variants))
 
 
 def search_people(query, limit=SEARCH_LIMIT):
     """Busca personas ACTIVAS en AD por cuenta (sAMAccountName) o por nombre (displayName).
 
-    "Angel Napa" encuentra "COM Angel Napa": cada palabra debe estar en el nombre.
+    "Angel Napa" encuentra "COM Angel Napa": cada palabra debe estar en el nombre, con o sin tildes.
     Devuelve hasta `limit` personas {usuario, nombre, correo, cargo, departamento}.
     """
     words = [w for w in str(query or "").strip().split() if w][:5]
     if not words or len(" ".join(words)) < 3:
         return []
-    by_name = "".join("(displayName=*" + escape_filter_chars(w) + "*)" for w in words)
+    by_name = "".join(
+        "(|" + "".join("(displayName=*" + escape_filter_chars(v) + "*)" for v in _word_variants(w)) + ")"
+        for w in words)
     by_account = "(sAMAccountName=" + escape_filter_chars(words[0]) + "*)" if len(words) == 1 else ""
     search_filter = ("(&(objectCategory=person)(objectClass=user)"
                      "(!(userAccountControl:1.2.840.113556.1.4.803:=2))"

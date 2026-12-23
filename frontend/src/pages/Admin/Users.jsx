@@ -1,21 +1,42 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ChevronLeft, ChevronRight, KeyRound, Power, Search, ShieldCheck, Trash2, UserCheck, UserPlus, Users as UsersIcon, UserX, X,
+  ArrowLeft, ChevronLeft, ChevronRight, KeyRound, Power, Search, ShieldCheck, Trash2, UserCheck, UserCog, UserPlus, Users as UsersIcon, UserX, X,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import {
-  createUser, deleteUser, getUserPermissions, listUsers, resetUserPassword, setUserActive, userApiError,
+  createUser, deleteUser, getUserPermissions, listUsers, resetUserPassword, searchLdapPeople, setUserActive, setUserRole,
+  userApiError,
 } from "../../services/usersService";
 import PasswordGenerator from "../../components/common/PasswordGenerator";
 import ScrollX from "../../components/common/ScrollX";
+import { readStoredUser } from "../../services/authSession";
 
 /*
- * Administración de usuarios compartida por SOX (/SOX/Controls/Control_7/users)
- * y Assets (/assets/users). Se muestra dentro del layout de cada módulo.
+ * Usuarios y accesos (/users): se abre desde la barra superior del portal de módulos.
  * - Administrador SOX (módulo "global"): gestiona todos los roles y puede eliminar.
  * - Administrador Assets: solo roles de Assets; no elimina, solo activa/desactiva.
  */
 
 const blank = { username: "", auth_provider: "ldap", rol: "", password: "" };
+
+// Formas de crear una cuenta.
+const CREATE_MODES = [
+  { key: "buscar", label: "Buscar en LDAP" },
+  { key: "ldap", label: "Escribir cuenta LDAP" },
+  { key: "local", label: "Usuario local" },
+];
+
+// Rol propuesto al crear: el de menos permisos de cada administrador.
+const DEFAULT_ROLES = ["gerencial", "assets_viewer"];
+
+// Qué puede hacer cada rol (mismas reglas que MODULE_ROLES en ModuleSelector y el backend).
+const ROLE_ACCESS = {
+  administrador: "Todos los módulos y la administración de usuarios.",
+  desarrollador: "Todos los módulos excepto Inventario. No administra usuarios.",
+  gerencial: "Solo la validación de sus VPN en el Control 7.",
+  assets_admin: "Inventario y Casos TAC Checkpoint, con edición, y los usuarios de Assets.",
+  assets_viewer: "Inventario, Activos expuestos y Casos TAC Checkpoint, solo consulta.",
+};
 
 const PAGE_SIZE = 10;
 // Secciones de la tabla (solo para el administrador SOX, que ve todos los módulos).
@@ -74,11 +95,20 @@ export default function Users() {
   const [resetUser, setResetUser] = useState(null);
   const [newPassword, setNewPassword] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [createMode, setCreateMode] = useState("buscar");
+  const [ldapQuery, setLdapQuery] = useState("");
+  const [ldapResults, setLdapResults] = useState(null);
+  const [ldapRoles, setLdapRoles] = useState({});
+  const [searching, setSearching] = useState(false);
+  const [roleTarget, setRoleTarget] = useState(null);
+  const [newRole, setNewRole] = useState("");
   const [section, setSection] = useState("sox");
   const [page, setPage] = useState(1);
 
   const isGlobal = permisos?.modulo === "global";
   const canDelete = isGlobal;
+  const ownUsername = String(readStoredUser()?.username || "").toLowerCase();
+  const defaultRole = DEFAULT_ROLES.find((rol) => permisos?.roles_creables.includes(rol)) || "";
   const accent = isGlobal
     ? { btn: "bg-blue-600 hover:bg-blue-700", ring: "focus:border-blue-500 focus:ring-blue-100", text: "text-blue-700" }
     : { btn: "bg-violet-600 hover:bg-violet-700", ring: "focus:border-violet-500 focus:ring-violet-100", text: "text-violet-700" };
@@ -88,7 +118,7 @@ export default function Users() {
     const [roles, users] = await Promise.all([getUserPermissions(), listUsers()]);
     setPermisos(roles);
     setUsuarios(users);
-    setForm((current) => ({ ...current, rol: roles.roles_creables.includes(current.rol) ? current.rol : roles.roles_creables[0] || "" }));
+    setForm((current) => ({ ...current, rol: roles.roles_creables.includes(current.rol) ? current.rol : DEFAULT_ROLES.find((rol) => roles.roles_creables.includes(rol)) || "" }));
   }, []);
 
   useEffect(() => {
@@ -148,6 +178,52 @@ export default function Users() {
     setSaving(false);
   };
 
+  const changeMode = (mode) => {
+    setCreateMode(mode);
+    setForm((current) => ({ ...current, auth_provider: mode === "local" ? "local" : "ldap", password: "" }));
+  };
+
+  const handleLdapSearch = async (event) => {
+    event.preventDefault();
+    setSearching(true);
+    setError(""); setNotice(""); setLdapResults(null);
+    try {
+      setLdapResults(await searchLdapPeople(ldapQuery.trim()));
+      setLdapRoles({});
+    } catch (err) { setError(userApiError(err)); }
+    finally { setSearching(false); }
+  };
+
+  const handleCreateFromLdap = async (person) => {
+    const rol = ldapRoles[person.usuario] || defaultRole;
+    setSaving(true);
+    const ok = await run(
+      () => createUser({ username: person.usuario, auth_provider: "ldap", rol }),
+      `Usuario ${person.usuario} (${person.nombre}) creado con rol ${rol}.`,
+    );
+    if (ok) {
+      setLdapResults((rows) => rows.map((row) => (
+        row.usuario === person.usuario ? { ...row, registrado: true, rol, activo: 1 } : row)));
+    }
+    setSaving(false);
+  };
+
+  const handleChangeRole = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    const target = roleTarget;
+    const ok = await run(
+      () => setUserRole(target.id, newRole),
+      `Rol de ${target.username} cambiado de ${target.rol} a ${newRole}.`,
+    );
+    if (ok) {
+      setLdapResults((rows) => rows && rows.map((row) => (
+        row.usuario === target.username.toLowerCase() ? { ...row, rol: newRole } : row)));
+    }
+    setRoleTarget(null);
+    setSaving(false);
+  };
+
   const handleActive = (usuario) => run(
     () => setUserActive(usuario.id, !usuario.activo),
     `Usuario ${usuario.username} ${usuario.activo ? "desactivado" : "activado"}.`,
@@ -174,10 +250,14 @@ export default function Users() {
   };
 
   return (
+    <div className="min-h-screen bg-slate-100 px-6 py-8">
     <div className="mx-auto max-w-6xl space-y-6">
+      <Link to="/modules" className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+        <ArrowLeft size={16} /> Portal de módulos
+      </Link>
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Administración de usuarios</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Usuarios y accesos</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">
             {isGlobal
               ? "Gestiona las cuentas locales y LDAP de todos los módulos."
@@ -186,7 +266,7 @@ export default function Users() {
         </div>
         {permisos && (
           <div className={`inline-flex items-center gap-2 self-start rounded-full bg-white px-3 py-1.5 text-sm font-semibold shadow-sm ring-1 ring-slate-200 ${accent.text}`}>
-            <ShieldCheck size={16} /> {permisos.modulo === "global" ? "SOX · todos los módulos" : "Assets"} · {permisos.rol_actual}
+            <ShieldCheck size={16} /> {permisos.modulo === "global" ? "Todos los módulos" : "Assets"} · {permisos.rol_actual}
           </div>
         )}
       </header>
@@ -202,7 +282,7 @@ export default function Users() {
           <StatCard icon={ShieldCheck} label="Cuentas LDAP" value={stats.ldap} tone="bg-blue-50 text-blue-700" />
         </section>
 
-        <form onSubmit={handleCreate} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-5 flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700"><UserPlus size={20} /></div>
             <div>
@@ -210,16 +290,70 @@ export default function Users() {
               <p className="text-sm text-slate-500">Las cuentas LDAP usan la contraseña corporativa; las locales requieren una contraseña inicial.</p>
             </div>
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="mb-5 inline-flex flex-wrap rounded-xl bg-slate-100 p-1">
+            {CREATE_MODES.map((mode) => (
+              <button key={mode.key} type="button" aria-pressed={createMode === mode.key} onClick={() => changeMode(mode.key)}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold ${createMode === mode.key ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          {createMode === "buscar" ? <>
+            <form onSubmit={handleLdapSearch} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <label className="flex-1 text-sm font-semibold text-slate-700">Nombre de la persona o cuenta
+                <input required minLength={3} maxLength={100} autoComplete="off" value={ldapQuery}
+                  onChange={(e) => setLdapQuery(e.target.value)} className={input} placeholder="Inés Galarza" />
+              </label>
+              <button disabled={searching || ldapQuery.trim().length < 3}
+                className={`inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 font-semibold text-white disabled:opacity-50 ${accent.btn}`}>
+                <Search size={18} /> {searching ? "Buscando..." : "Buscar en LDAP"}
+              </button>
+            </form>
+            {ldapResults && !ldapResults.length && (
+              <p className="mt-4 text-sm text-slate-500">
+                No hay personas activas con ese nombre o cuenta. Prueba solo con el apellido.
+              </p>
+            )}
+            {ldapResults?.length > 0 && (
+              <ul className="mt-5 divide-y divide-slate-100 border-y border-slate-100">
+                {ldapResults.map((person) => (
+                  <li key={person.usuario} className="flex flex-col gap-3 py-3 md:flex-row md:items-center">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-slate-900">{person.nombre}</p>
+                      <p className="break-words text-sm text-slate-500">
+                        {[person.usuario, person.correo, person.cargo, person.departamento].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    {person.registrado ? (
+                      <Badge className="bg-green-50 text-green-700 ring-green-200">
+                        Ya registrado{person.rol ? ` · ${person.rol}` : ""}{person.activo === 0 ? " · inactivo" : ""}
+                      </Badge>
+                    ) : (
+                      <div className="flex gap-2">
+                        <select aria-label={`Rol para ${person.usuario}`} value={ldapRoles[person.usuario] || defaultRole}
+                          onChange={(e) => setLdapRoles((roles) => ({ ...roles, [person.usuario]: e.target.value }))}
+                          className={`h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:ring-4 ${accent.ring}`}>
+                          {permisos.roles_creables.map((role) => <option key={role} value={role}>{role}</option>)}
+                        </select>
+                        <button type="button" disabled={saving} onClick={() => handleCreateFromLdap(person)}
+                          className={`inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-50 ${accent.btn}`}>
+                          <UserPlus size={16} /> Crear usuario
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {ldapResults?.length >= 20 && (
+              <p className="mt-3 text-sm text-slate-500">Se muestran las primeras 20 personas. Escribe nombre y apellido para acotar.</p>
+            )}
+          </> : <form onSubmit={handleCreate}>
+          <div className="grid gap-4 md:grid-cols-2">
             <label className="text-sm font-semibold text-slate-700">Usuario
               <input required minLength={3} maxLength={100} autoComplete="off" value={form.username}
                 onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} className={input} placeholder="usuario.corporativo" />
-            </label>
-            <label className="text-sm font-semibold text-slate-700">Autenticación
-              <select value={form.auth_provider} onChange={(e) => setForm((f) => ({ ...f, auth_provider: e.target.value, password: "" }))} className={input}>
-                <option value="ldap">LDAP (corporativa)</option>
-                <option value="local">Local</option>
-              </select>
             </label>
             <label className="text-sm font-semibold text-slate-700">Rol
               <select required value={form.rol} onChange={(e) => setForm((f) => ({ ...f, rol: e.target.value }))} className={input}>
@@ -243,7 +377,8 @@ export default function Users() {
               <UserPlus size={18} /> {saving ? "Guardando..." : "Crear usuario"}
             </button>
           </div>
-        </form>
+          </form>}
+        </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -296,6 +431,12 @@ export default function Users() {
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex flex-wrap justify-end gap-2">
+                        {usuario.username.toLowerCase() !== ownUsername && (
+                          <button type="button" onClick={() => { setRoleTarget(usuario); setNewRole(usuario.rol); }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+                            <UserCog size={14} /> Cambiar rol
+                          </button>
+                        )}
                         <button type="button" onClick={() => handleActive(usuario)}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${usuario.activo ? "border-amber-200 text-amber-700 hover:bg-amber-50" : "border-green-200 text-green-700 hover:bg-green-50"}`}>
                           <Power size={14} /> {usuario.activo ? "Desactivar" : "Activar"}
@@ -357,6 +498,26 @@ export default function Users() {
         </Modal>
       )}
 
+      {roleTarget && (
+        <Modal title={`Cambiar rol de ${roleTarget.username}`} onClose={() => setRoleTarget(null)}>
+          <form onSubmit={handleChangeRole}>
+            <p className="text-sm text-slate-600">Rol actual: <strong className="text-slate-900">{roleTarget.rol}</strong></p>
+            <label className="mt-4 block text-sm font-semibold text-slate-700">Rol nuevo
+              <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className={input}>
+                {permisos.roles_creables.map((role) => <option key={role} value={role}>{role}</option>)}
+              </select>
+            </label>
+            <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+              <strong className="text-slate-800">Acceso:</strong> {ROLE_ACCESS[newRole]}
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={() => setRoleTarget(null)} className="h-10 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancelar</button>
+              <button disabled={saving || newRole === roleTarget.rol} className={`h-10 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-50 ${accent.btn}`}>{saving ? "Guardando..." : "Guardar rol"}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {deleteTarget && (
         <Modal title="Eliminar usuario" onClose={() => setDeleteTarget(null)}>
           <div className="flex gap-4">
@@ -372,6 +533,7 @@ export default function Users() {
           </div>
         </Modal>
       )}
+    </div>
     </div>
   );
 }
