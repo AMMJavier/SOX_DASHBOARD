@@ -33,6 +33,11 @@ export const INVENTORY_COLUMNS = [
   ["firmware", "Firmware", 14],
   ["serial", "Serial", 20],
   ["licencia", "Licencia", 16],
+  ["fecha_vencimiento_licencia", "Fecha Vencimiento Licencia", 16],
+  ["estado_licencia", "Estado Licencia", 12],
+  ["vence_blade", "Vence Blade", 13],
+  ["num_blades", "# Blade", 9],
+  ["cpu", "CPU (%)", 9],
   ["eos", "EOS", 12],
   ["comentario", "Comentario", 40],
 ];
@@ -59,10 +64,22 @@ function formatEos(value) {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+// Fecha dd/mm/aaaa sin más interpretación.
+function formatDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(printable(value));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : printable(value);
+}
+
 function cell(item, key, excel) {
   if (key === "id") return Number(item.id);
   if (key === "eos") return formatEos(item.eos);
   if (key === "fecha_soporte_extendido") return formatEos(item.fecha_soporte_extendido);
+  if (key === "fecha_vencimiento_licencia" || key === "vence_blade") return formatDay(item[key]);
+  // En Excel van como número (0 incluido); sin dato, la celda queda vacía.
+  if (key === "num_blades" || key === "cpu") {
+    const text = printable(item[key]);
+    return excel && text !== "" ? Number(text) : text;
+  }
   return excel ? safeExcel(item[key]) : printable(item[key]);
 }
 

@@ -22,12 +22,19 @@ router = APIRouter()
 # El esquema (autom) lo fija el search_path de la conexión PostgreSQL.
 TABLE = "inventario_dispositivos"
 # Campos que la edición web puede dejar vacíos (vacío o "-" se guarda como NULL).
-CAMPOS_VACIABLES = {"comentario"}
-SELECT_COLUMNS = """
+CAMPOS_VACIABLES = {"comentario", "fecha_vencimiento_licencia", "vence_blade", "num_blades", "cpu"}
+# Estado Licencia: se calcula en cada consulta con la fecha de hoy en Ecuador (no se guarda).
+ESTADO_LICENCIA = """CASE
+        WHEN fecha_vencimiento_licencia IS NULL THEN NULL
+        WHEN fecha_vencimiento_licencia >= (now() AT TIME ZONE 'America/Guayaquil')::date THEN 'Vigente'
+        ELSE 'Vencida'
+    END AS estado_licencia"""
+SELECT_COLUMNS = f"""
     id, especialidad, plataforma, tipo, dispositivo, estado, soporte_fabricante, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
     so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario, region,
-    soporte_extendido, fecha_soporte_extendido
+    soporte_extendido, fecha_soporte_extendido,
+    fecha_vencimiento_licencia, {ESTADO_LICENCIA}, vence_blade, num_blades, cpu
 """
 
 
@@ -172,11 +179,12 @@ def get_inventory(
     where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
     offset = (page - 1) * page_size
 
-    # Tarjetas del resumen (grupos por infraestructura) y sus etiquetas (métricas).
-    infra = "UPPER(TRIM(COALESCE(infraestructura, '')))"
+    # Tarjetas del resumen y sus etiquetas (métricas). Fisica/Virtual/Cloud está en la columna
+    # tipo desde assets_mover_columnas.sql (antes estaba en infraestructura).
+    clase = "UPPER(TRIM(COALESCE(tipo, '')))"
     estado_col = "UPPER(TRIM(COALESCE(estado, '')))"
-    groups = {"total": "TRUE", "fisico": f"{infra} LIKE 'F_SIC%'",
-              "virtual": f"{infra} LIKE '%VIRTUAL%'", "cloud": f"{infra} LIKE '%CLOUD%'"}
+    groups = {"total": "TRUE", "fisico": f"{clase} LIKE 'F_SIC%'",
+              "virtual": f"{clase} LIKE '%VIRTUAL%'", "cloud": f"{clase} LIKE '%CLOUD%'"}
     # Mismas reglas que los filtros de Estado EOS (la fecha real manda; 2099-12-31 no cuenta).
     metrics = {
         "activos": f"{estado_col} LIKE 'ACTIVO%'",
@@ -201,7 +209,7 @@ def get_inventory(
     rows_where_sql = (where_sql + " AND " if where_sql else " WHERE ") + selection_sql
 
     try:
-        # Total y desglose por infraestructura con los mismos filtros, en una sola consulta.
+        # Total y desglose por tipo (Fisica/Virtual/Cloud) con los mismos filtros, en una sola consulta.
         columns = [f"COUNT(*) FILTER (WHERE {cond}) AS {group}" for group, cond in groups.items()]
         columns += [f"COUNT(*) FILTER (WHERE ({cond}) AND {metric_cond}) AS {group}_{metric}"
                     for group, cond in groups.items() for metric, metric_cond in metrics.items()]
@@ -302,7 +310,7 @@ def update_inventory_device(
             # En la edición web, EOS 2099-12-31 sí se aplica: es como se vuelve a
             # "EOS sin definir" (p. ej. para deshacer una fecha puesta por error).
             if value is None:
-                # Excepción: el comentario sí se puede dejar vacío desde la edición web.
+                # Excepción: estos campos sí se pueden dejar vacíos desde la edición web.
                 if col in CAMPOS_VACIABLES and before[col] is not None:
                     altered[col] = None
                 continue

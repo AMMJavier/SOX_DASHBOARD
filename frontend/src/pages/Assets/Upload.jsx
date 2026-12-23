@@ -50,7 +50,13 @@ const COLUMNS = [
   "region",
   "soporte_extendido",
   "fecha_soporte_extendido",
+  "fecha_vencimiento_licencia",
+  "vence_blade",
+  "num_blades",
+  "cpu",
 ];
+
+const DATE_COLUMNS = ["eos", "fecha_soporte_extendido", "fecha_vencimiento_licencia", "vence_blade"];
 
 const LABELS = {
   especialidad: "Especialidad",
@@ -79,6 +85,10 @@ const LABELS = {
   region: "Región",
   soporte_extendido: "Soporte Extendido (SI/NO)",
   fecha_soporte_extendido: "Fecha Soporte Extendido",
+  fecha_vencimiento_licencia: "Fecha Vencimiento Licencia",
+  vence_blade: "Vence Blade",
+  num_blades: "# Blade",
+  cpu: "CPU (%)",
 };
 
 // La fecha de soporte extendido solo se llena cuando Soporte Extendido es SI.
@@ -726,7 +736,7 @@ export default function AssetsUpload() {
                     {COLUMNS.map((column, columnIndex) => (
                       <td key={column} className="px-2 py-2">
                         <input
-                          type={column === "eos" || column === "fecha_soporte_extendido" ? "date" : "text"}
+                          type={DATE_COLUMNS.includes(column) ? "date" : "text"}
                           value={row[column]}
                           onPaste={(event) => handlePasteCells(event, rowIndex, columnIndex)}
                           onChange={(event) =>

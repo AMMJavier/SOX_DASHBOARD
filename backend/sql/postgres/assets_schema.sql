@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS inventario_dispositivos (
     estado           VARCHAR(30),   -- Activo, Inactivo, Obsoleto, Retirado
     soporte_fabricante VARCHAR(20), -- Vigente, No Vigente
     criticidad       VARCHAR(20),
-    infraestructura  VARCHAR(30),
+    infraestructura  VARCHAR(50),
     ip               VARCHAR(255),
     mask             VARCHAR(15),
     gateway          VARCHAR(15),
@@ -54,6 +54,13 @@ ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS region VARCHAR(50);
 -- además crea las restricciones SI/NO y "SI exige fecha").
 ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS soporte_extendido VARCHAR(2) NOT NULL DEFAULT 'NO';
 ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS fecha_soporte_extendido DATE;
+
+-- Licencia, blades y CPU (ver assets_licencia_blades.sql, que además crea las
+-- restricciones de rango). El Estado Licencia lo calcula el backend.
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS fecha_vencimiento_licencia DATE;
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS vence_blade DATE;
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS num_blades SMALLINT;
+ALTER TABLE inventario_dispositivos ADD COLUMN IF NOT EXISTS cpu SMALLINT;
 
 -- Búsqueda de identidad (fabricante + serial) usada en cargas y ediciones.
 CREATE INDEX IF NOT EXISTS ix_inv_disp_identidad

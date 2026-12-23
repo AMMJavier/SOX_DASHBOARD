@@ -27,7 +27,7 @@ TEXT_COLUMNS = {
     "soporte_fabricante": 20,
     "soporte_extendido": 2,  # SI / NO
     "criticidad": 20,
-    "infraestructura": 30,
+    "infraestructura": 50,
     "ip": 255,
     "mask": 15,
     "gateway": 15,
@@ -49,7 +49,16 @@ TEXT_COLUMNS = {
 
 REQUIRED_COLUMNS = set()  # Sin campos obligatorios temporalmente
 
-ALLOWED_COLUMNS = set(TEXT_COLUMNS) | {"eos", "fecha_soporte_extendido"}
+# Fechas y números opcionales e independientes: no se calculan ni se cruzan con otros campos.
+DATE_COLUMNS = {
+    "fecha_vencimiento_licencia": "Fecha Vencimiento Licencia",
+    "vence_blade": "Vence Blade",
+}
+INTEGER_COLUMNS = {"num_blades": ("# Blade", 999), "cpu": ("CPU (%)", 100)}  # etiqueta y máximo
+
+ALLOWED_COLUMNS = (
+    set(TEXT_COLUMNS) | set(DATE_COLUMNS) | set(INTEGER_COLUMNS) | {"eos", "fecha_soporte_extendido"}
+)
 
 # Encabezados del Excel exportado desde Inventario (y variantes comunes), sin tildes
 # y en minúscula, para poder volver a subir el archivo descargado tal cual.
@@ -63,6 +72,14 @@ COLUMN_ALIASES = {
     "soporte extendido": "soporte_extendido",
     "fecha soporte extendido": "fecha_soporte_extendido",
     "fecha de soporte extendido": "fecha_soporte_extendido",
+    "fecha de vencimiento de licencia": "fecha_vencimiento_licencia",
+    "fecha vencimiento de licencia": "fecha_vencimiento_licencia",
+    "vence blades": "vence_blade",
+    "# blade": "num_blades",
+    "# blades": "num_blades",
+    "#blade": "num_blades",
+    "cpu %": "cpu",
+    "cpu (%)": "cpu",
 }
 
 
@@ -455,6 +472,25 @@ def fecha_soporte_extendido(value):
     return parsed
 
 
+def fecha_opcional(value, etiqueta):
+    """Fecha de licencia o blades válida (1990 a 2100) o error."""
+    try:
+        parsed = normalize_eos(value)
+    except (ValueError, TypeError):
+        parsed = None
+    if parsed is None or parsed < EOS_MINIMO or parsed.year > 2100:
+        raise ValueError(f"{etiqueta} no válida: '{value}'. Usa por ejemplo 31/12/2027 o 2027-12-31")
+    return parsed
+
+
+def entero_en_rango(value, etiqueta, maximo):
+    """Número entero de 0 a maximo; acepta '4', '4.0' y '4%'."""
+    match = re.fullmatch(r"(\d{1,4})(?:[.,]0+)?\s*%?", str(value).strip())
+    if not match or int(match.group(1)) > maximo:
+        raise ValueError(f"{etiqueta} debe ser un número entero de 0 a {maximo} (llegó '{value}')")
+    return int(match.group(1))
+
+
 def normalize_estado(value):
     value = re.sub(r"\s+", " ", str(value)).strip()
     return ESTADOS.get(value.casefold(), value.title())
@@ -490,6 +526,14 @@ def validate_row(raw_row):
 
         if key == "fecha_soporte_extendido":
             cleaned[key] = fecha_soporte_extendido(value)
+            continue
+
+        if key in DATE_COLUMNS:
+            cleaned[key] = fecha_opcional(value, DATE_COLUMNS[key])
+            continue
+
+        if key in INTEGER_COLUMNS:
+            cleaned[key] = entero_en_rango(value, *INTEGER_COLUMNS[key])
             continue
 
         if not isinstance(value, str):

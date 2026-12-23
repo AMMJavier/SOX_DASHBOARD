@@ -55,10 +55,21 @@ const FIELDS = [
   ["firmware", "Firmware"],
   ["serial", "Serial"],
   ["licencia", "Licencia"],
+  ["fecha_vencimiento_licencia", "Fecha Vencimiento Licencia"],
+  // Calculado por el backend con la fecha de vencimiento: no se edita.
+  ["estado_licencia", "Estado Licencia"],
+  ["vence_blade", "Vence Blade"],
+  ["num_blades", "# Blade"],
+  ["cpu", "CPU (%)"],
   ["eos", "EOS"],
   ["comentario", "Comentario"],
 ];
 
+const READ_ONLY_FIELDS = ["id", "estado_licencia"];
+const DATE_FIELDS = ["eos", "fecha_soporte_extendido", "fecha_vencimiento_licencia", "vence_blade"];
+const NUMBER_FIELDS = { num_blades: 999, cpu: 100 }; // valor máximo
+// Se pueden dejar vacíos al editar (CAMPOS_VACIABLES en el backend).
+const CLEARABLE_FIELDS = ["comentario", "fecha_vencimiento_licencia", "vence_blade", "num_blades", "cpu"];
 const PAGE_SIZE = 20;
 // Desglose bajo cada tarjeta del resumen: [clave del backend, etiqueta, color].
 // Columna izquierda (estado) y columna derecha (EOS): cada columna suma el total de la tarjeta.
@@ -113,8 +124,8 @@ export default function Inventory() {
   // Editar y eliminar: Assets Admin y administrador general.
   const canEdit = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
   const canDelete = canEdit;
-  // Exportar Excel/PDF: solo administradores (general y de Assets); los viewer no ven los botones.
-  const canExport = ["administrador", "assets_admin"].includes(readStoredUser()?.rol);
+  // Exportar Excel/PDF: administradores (general y de Assets) y assets_viewer, que ya consulta estos mismos datos.
+  const canExport = ["administrador", "assets_admin", "assets_viewer"].includes(readStoredUser()?.rol);
   const [exporting, setExporting] = useState("");
   const [exportProgress, setExportProgress] = useState("");
   const [loading, setLoading] = useState(false);
@@ -266,6 +277,8 @@ export default function Inventory() {
       soporte_extendido: selected.soporte_extendido === "SI" ? "SI" : "NO",
       fecha_soporte_extendido: selected.fecha_soporte_extendido
         ? String(selected.fecha_soporte_extendido).slice(0, 10) : "",
+      fecha_vencimiento_licencia: String(selected.fecha_vencimiento_licencia ?? "").slice(0, 10),
+      vence_blade: String(selected.vence_blade ?? "").slice(0, 10),
     });
     setEditing(true);
     setEditError("");
@@ -281,9 +294,9 @@ export default function Inventory() {
     }
     const changes = {};
     for (const [key] of FIELDS) {
-      if (key === "id") continue;
+      if (READ_ONLY_FIELDS.includes(key)) continue;
       const next = String(draft?.[key] ?? "").trim();
-      const previous = key === "eos" || key === "fecha_soporte_extendido"
+      const previous = DATE_FIELDS.includes(key)
         ? String(selected[key] ?? "").slice(0, 10)
         : String(selected[key] ?? "").trim();
       // EOS vacío = "EOS sin definir" (2099-12-31): así se deshace una fecha puesta por error.
@@ -291,9 +304,9 @@ export default function Inventory() {
         if (previous && previous !== EOS_SIN_DEFINIR) changes.eos = EOS_SIN_DEFINIR;
         continue;
       }
-      // El comentario sí se puede borrar: vacío o "-" lo deja sin comentario.
-      if (key === "comentario" && isBlankMarker(next)) {
-        if (!isBlankMarker(previous)) changes.comentario = "";
+      // Estos campos sí se pueden borrar: vacío o "-" los deja sin valor.
+      if (CLEARABLE_FIELDS.includes(key) && isBlankMarker(next)) {
+        if (!isBlankMarker(previous)) changes[key] = "";
         continue;
       }
       // Con Soporte Extendido NO la fecha no se envía: el backend la deja vacía.
@@ -407,7 +420,7 @@ export default function Inventory() {
         <p role="status" className="rounded-xl bg-violet-50 p-3 text-sm text-violet-800">{exportProgress}</p>
       )}
 
-      {/* Inventario total y su desglose por infraestructura (siguen los filtros aplicados). */}
+      {/* Inventario total y su desglose por tipo: Fisica, Virtual, Cloud (siguen los filtros aplicados). */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
           { label: "Inventario total", value: summary?.total ?? total, key: "total", icon: Database, color: "bg-blue-600" },
@@ -711,7 +724,7 @@ export default function Inventory() {
 
             {editing && (
               <p className="mb-3 text-xs text-slate-500">
-                Los campos vacíos o con «-» se ignoran al guardar y no generan cambios en el historial.
+                Los campos vacíos o con «-» se ignoran al guardar, salvo Comentario, Fecha Vencimiento Licencia, Vence Blade, # Blade y CPU, que sí se pueden borrar. Estado Licencia se calcula solo.
               </p>
             )}
 
@@ -727,9 +740,9 @@ export default function Inventory() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {FIELDS.map(([key, label]) => (
                 <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <label htmlFor={editing && key !== "id" ? `asset-edit-${key}` : undefined}
+                  <label htmlFor={editing && !READ_ONLY_FIELDS.includes(key) ? `asset-edit-${key}` : undefined}
                     className="text-xs font-medium text-slate-500">{label}</label>
-                  {editing && key !== "id" ? (
+                  {editing && !READ_ONLY_FIELDS.includes(key) ? (
                     key === "comentario" || key === "licencia" ? (
                       <textarea id={`asset-edit-${key}`} rows={3} disabled={saving}
                         value={draft?.[key] ?? ""}
@@ -768,7 +781,8 @@ export default function Inventory() {
                       </>
                     ) : (
                       <>
-                        <input id={`asset-edit-${key}`} type={key === "eos" ? "date" : "text"}
+                        <input id={`asset-edit-${key}`} type={DATE_FIELDS.includes(key) ? "date" : key in NUMBER_FIELDS ? "number" : "text"}
+                          {...(key in NUMBER_FIELDS ? { min: 0, max: NUMBER_FIELDS[key], step: 1 } : {})}
                           disabled={saving} value={draft?.[key] ?? ""}
                           onChange={(e) => setDraft((current) => ({ ...current, [key]: e.target.value }))}
                           className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-violet-500" />
