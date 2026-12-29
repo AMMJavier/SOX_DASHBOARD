@@ -5,6 +5,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database.assets_database import get_assets_db
+from services.activos_expuestos import evidencias
+from services.activos_expuestos.cve_autocompletar import FUENTE_AUTOMATICA
 from services.activos_expuestos.cves import ACTIVOS_TABLE as CVE_ACTIVOS_TABLE
 from services.activos_expuestos.cves import TABLE as CVE_TABLE
 from services.activos_expuestos.repository import (
@@ -90,6 +92,14 @@ def graficos(db: Session = Depends(get_assets_db)):
         hay_cves = rows(db, "SELECT to_regclass(CAST(:t AS text)) IS NOT NULL AS ok", {"t": f"public.{CVE_TABLE}"})[0]["ok"]
         cves = None
         if hay_cves:
+            # Un equipo que la evidencia dejó como «No afectado» no cuenta (manda la más reciente).
+            descartado = f"""
+                      AND NOT (a.confianza <> 'EN_RANGO' AND COALESCE((
+                          SELECT e.resultado FROM {evidencias.TABLE} e
+                          WHERE e.cve_id = a.cve_id AND (e.equipo IS NULL OR LOWER(TRIM(e.equipo)) = LOWER(TRIM(a.equipo)))
+                            AND (COALESCE(TRIM(e.version), '') = COALESCE(TRIM(a.version_detectada), '')
+                                 OR (e.equipo IS NOT NULL AND a.fuente_deteccion IS DISTINCT FROM '{FUENTE_AUTOMATICA}'))
+                          ORDER BY e.id DESC LIMIT 1), '') = 'NO_AFECTADO')""" if evidencias.hay_tabla(db) else ""
             cves = {
                 "por_estado": {r["estado"]: int(r["total"]) for r in rows(
                     db, f"SELECT estado, COUNT(*) AS total FROM {CVE_TABLE} GROUP BY estado")},
@@ -106,7 +116,7 @@ def graficos(db: Session = Depends(get_assets_db)):
                     SELECT MIN(TRIM(a.equipo)) AS equipo, COUNT(DISTINCT c.id) AS total,
                            COUNT(DISTINCT c.id) FILTER (WHERE c.estado = 'PENDIENTE') AS en_riesgo
                     FROM {CVE_ACTIVOS_TABLE} a JOIN {CVE_TABLE} c ON c.id = a.cve_id
-                    WHERE a.equipo IS NOT NULL AND TRIM(a.equipo) <> '' AND a.confianza <> 'NO_AFECTADO'
+                    WHERE a.equipo IS NOT NULL AND TRIM(a.equipo) <> '' AND a.confianza <> 'NO_AFECTADO' {descartado}
                     GROUP BY LOWER(TRIM(a.equipo))
                     ORDER BY COUNT(DISTINCT c.id) DESC, MIN(TRIM(a.equipo)) LIMIT 10""")],
             }

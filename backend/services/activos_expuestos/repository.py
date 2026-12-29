@@ -42,6 +42,9 @@ DOMINIO_SQL = (
     "AND UPPER(TRIM(dominio)) NOT IN ('(SIN DOMINIO)', 'SIN DOMINIO', 'N/A', 'NA', '-', '--', '---'))"
 )
 COMENTARIO_SQL = "(comentario IS NOT NULL AND TRIM(comentario) <> '')"
+# Equipo dado de baja: lo dice el comentario de todas sus filas (no el de una sola aplicación).
+ES_BAJA_SQL = "BOOL_AND(COALESCE(comentario, '') ~* 'dad[oa]s? de baja')"
+BAJA_SQL = f"(LOWER(TRIM(equipo)) IN (SELECT LOWER(TRIM(equipo)) FROM {TABLE} GROUP BY 1 HAVING {ES_BAJA_SQL}))"
 
 COLUMNS = "id, " + ", ".join(FIELD_LIMITS)
 
@@ -161,7 +164,10 @@ def build_filters(
             clauses.append(f"LOWER(TRIM(COALESCE({campo}, ''))) = :{campo}")
     _con_sin(clauses, waf, WAF_SQL)
     _con_sin(clauses, dominio, DOMINIO_SQL)
-    _con_sin(clauses, comentario, COMENTARIO_SQL)
+    if comentario == "baja":
+        clauses.append(BAJA_SQL)
+    else:
+        _con_sin(clauses, comentario, COMENTARIO_SQL)
     return "".join(f" AND {c}" for c in clauses), params
 
 
@@ -173,9 +179,11 @@ def resumen(db: Session, where: str = "", params: Optional[dict] = None) -> dict
                COUNT(*) FILTER (WHERE w) AS con_waf,
                COUNT(*) FILTER (WHERE NOT w) AS sin_waf,
                COUNT(*) FILTER (WHERE d) AS con_dominio,
-               COUNT(*) FILTER (WHERE NOT d) AS sin_dominio
+               COUNT(*) FILTER (WHERE NOT d) AS sin_dominio,
+               COUNT(*) FILTER (WHERE b) AS dados_de_baja
         FROM (
-            SELECT LOWER(TRIM(equipo)) AS e, BOOL_OR({WAF_SQL}) AS w, BOOL_OR({DOMINIO_SQL}) AS d
+            SELECT LOWER(TRIM(equipo)) AS e, BOOL_OR({WAF_SQL}) AS w, BOOL_OR({DOMINIO_SQL}) AS d,
+                   BOOL_OR({BAJA_SQL}) AS b
             FROM {TABLE} WHERE 1 = 1 {where} GROUP BY 1
         ) s""", params)[0]
     filas = rows(db, f"""

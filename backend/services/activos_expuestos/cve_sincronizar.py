@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from .correlacion import correlacionar
 from .cve_autocompletar import FUENTE_AUTOMATICA
+from . import evidencias
 from .cves import ACTIVOS_TABLE, ARCHIVO_TABLE, AUDIT_TABLE, FUENTES_TABLE, TABLE
 from .repository import rows
 
@@ -159,6 +160,9 @@ def archivar_y_borrar(db, fila: dict, usuario: str, comentario: str) -> int:
     anterior = {k: v for k, v in fila.items() if k != "id"}
     anterior["equipos_relacionados"] = [dict(a) for a in activos]
     anterior["fuentes"] = [dict(f) for f in fuentes]
+    suyas = evidencias.de_cves(db, [cve_id])
+    if suyas:
+        anterior["evidencias"] = suyas
     db.execute(text(f"""
         INSERT INTO {ARCHIVO_TABLE} (auditoria_id, cve_id, id_origen, cve_codigo, nombre_alerta, usuario,
                                      evento, anterior, nuevo, comentario, fecha)
@@ -183,7 +187,7 @@ def unir_registrados(db, cve: str, usuario: str) -> Optional[Dict]:
       Una fila marcada «REVISAR PRODUCTO» se usa al final, porque traía datos de otro producto.
     - Datos técnicos: los del registro que se trajo de GCVE, si hay uno.
     - Estado: el último que alguien cambió a mano; si nadie lo cambió, el del registro principal.
-    - Equipos y fuentes de todos se conservan. Los repetidos quedan en el historial de eliminados."""
+    - Equipos, fuentes y evidencias de todos se conservan. Los repetidos quedan en el historial de eliminados."""
     filas = registrados(db, cve)
     if len(filas) < 2:
         return None
@@ -213,6 +217,7 @@ def unir_registrados(db, cve: str, usuario: str) -> Optional[Dict]:
         # Se archiva completo antes de mover sus equipos y fuentes al registro que queda.
         hijos = {t: [dict(r) for r in rows(db, f"SELECT * FROM {t} WHERE cve_id = :id ORDER BY id", {"id": f["id"]})]
                  for t in (ACTIVOS_TABLE, FUENTES_TABLE)}
+        evidencias.mover(db, f["id"], queda["id"])
         archivar_y_borrar(db, f, usuario, f"Repetido: {cve} se unió con {queda['id_origen']}")
         for a in hijos[ACTIVOS_TABLE]:
             if a["fuente_deteccion"] == FUENTE_AUTOMATICA and a["aplicabilidad"] == "PENDIENTE":

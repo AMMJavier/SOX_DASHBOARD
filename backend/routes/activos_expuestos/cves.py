@@ -26,6 +26,7 @@ from services.activos_expuestos.cve_impacto import impacto as deducir_impacto
 from services.activos_expuestos.correlacion import correlacionar
 from services.activos_expuestos.repository import TABLE as INVENTARIO_TABLE
 from services.activos_expuestos.repository import rows
+from services.activos_expuestos.seguimiento import etiquetar
 
 router = APIRouter(prefix="/cves")
 
@@ -170,7 +171,7 @@ def listar(
                    c.accion_preventiva_ejecutada, c.remediacion_definitiva, c.estado, c.estado_reportado,
                    to_jsonb(c)->>'impacto' AS impacto,  -- así la lista funciona aunque falte ejecutar el SQL de la columna
                    c.observacion, c.verificado_por, c.verificado_en, c.actualizado_en,
-                   (SELECT COUNT(*) FROM {ACTIVOS_TABLE} a WHERE a.cve_id = c.id) AS activos
+                   0 AS activos
             FROM {TABLE} c WHERE 1 = 1 {where}
             ORDER BY CASE LOWER(COALESCE(c.criticidad, '')) WHEN 'crítica' THEN 0 WHEN 'critica' THEN 0
                      WHEN 'alta' THEN 1 WHEN 'media' THEN 2 WHEN 'baja' THEN 3 ELSE 4 END,
@@ -178,6 +179,9 @@ def listar(
             LIMIT :limit OFFSET :offset""", {**params, "limit": page_size, "offset": (page - 1) * page_size})
         items = [dict(r) for r in items]
         _completar_impacto(db, items)
+        relacionados = etiquetar(db, items)  # mismos equipos que muestra el detalle, sin repetidos
+        for r in items:
+            r["activos"] = len(relacionados[r["id"]])
         por_estado = {r["estado"]: int(r["n"]) for r in rows(db, f"SELECT estado, COUNT(*) AS n FROM {TABLE} GROUP BY estado")}
         general = rows(db, f"""
             SELECT COUNT(*) AS total,
@@ -646,17 +650,19 @@ def detalle(cve_id: int, db: Session = Depends(get_assets_db)):
         fila = _fila(db, cve_id)
         if fila is None:
             raise HTTPException(status_code=404, detail="Registro no encontrado")
-        activos = rows(db, f"""
-            SELECT a.id, a.equipo, a.ip, a.producto_detectado, a.version_detectada, a.aplicabilidad,
-                   a.confianza, a.justificacion, a.fuente_deteccion, a.fecha_comprobacion,
+        en_inventario = {r["id"]: r["equipo_inventario"] for r in rows(db, f"""
+            SELECT a.id,
                    (SELECT TRIM(i.equipo) FROM {INVENTARIO_TABLE} i
                     WHERE LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))
                        OR (NULLIF(TRIM(a.ip), '') IS NOT NULL
                            AND (TRIM(i.ip_principal) = TRIM(a.ip) OR TRIM(i.ip_publica) = TRIM(a.ip)))
                     ORDER BY (LOWER(TRIM(i.equipo)) = LOWER(TRIM(a.equipo))) DESC LIMIT 1) AS equipo_inventario
-            FROM {ACTIVOS_TABLE} a WHERE a.cve_id = :id
-            ORDER BY CASE a.confianza WHEN 'EN_RANGO' THEN 0 WHEN 'NO_AFECTADO' THEN 2 ELSE 1 END, a.producto_detectado, LOWER(a.equipo)""", {"id": cve_id})
+            FROM {ACTIVOS_TABLE} a WHERE a.cve_id = :id""", {"id": cve_id})}
+        # Los del seguimiento también se comparan; los que ya salieron por el inventario se unen a su fila.
+        activos = etiquetar(db, [fila])[cve_id]
+        fila["activos"] = len(activos)
         for a in activos:
+            a["equipo_inventario"] = en_inventario.get(a["id"])
             a["en_inventario"] = a["equipo_inventario"] is not None
         fuentes = rows(db, f"SELECT id, url, proveedor, fecha_consulta FROM {FUENTES_TABLE} WHERE cve_id = :id ORDER BY id", {"id": cve_id})
         # Historial: solo cambios sobre el CVE ya registrado; el alta se informa aparte (registro).

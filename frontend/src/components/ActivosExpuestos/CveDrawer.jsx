@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, ExternalLink, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, FileText, Paperclip, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react";
 
 import { cambiarEstadoCve, compararCve, deleteCve, getCve, updateCve } from "../../services/activosExpuestos/activosExpuestosApi";
 import { readStoredUser } from "../../services/authSession";
 import { formatDateTime } from "../../utils/dateTime";
+import { exportarAfectadosExcel, exportarAfectadosPdf } from "../../utils/activosExpuestos/exportAfectados";
 import { APLICABILIDADES, CriticidadBadge, ESTADOS_CVE, EstadoCveBadge, ORDEN_ESTADOS } from "./cveEstados";
 import { textoCorrelacion } from "./correlacionTexto";
+import EvidenciaActivo from "./EvidenciaActivo";
 import VersionesCve, { ImpactoCve } from "./VersionesCve";
 
 const FUENTE_AUTOMATICA = "Inventario (automático)";
@@ -53,12 +55,42 @@ const CONFIANZA = {
   NO_AFECTADO: ["No afectado", "bg-emerald-100 text-emerald-700"],
 };
 
+// Descarga los equipos «Afectado» de este CVE. Solo lee: también lo usan los perfiles de solo lectura.
+function ExportarAfectados({ cve, activos, onError }) {
+  const [generando, setGenerando] = useState("");
+  const afectados = activos.filter((a) => a.confianza === "EN_RANGO");
+  const exportar = async (tipo, fn) => {
+    setGenerando(tipo);
+    onError("");
+    try {
+      await fn(cve, afectados);
+    } catch {
+      onError(`No se pudo generar el archivo ${tipo}.`);
+    } finally {
+      setGenerando("");
+    }
+  };
+  const boton = (tipo, Icono, fn, cls) => (
+    <button type="button" disabled={!!generando || !afectados.length} onClick={() => exportar(tipo, fn)}
+      title={afectados.length ? `Descargar en ${tipo} los ${afectados.length} equipo(s) con versión afectada` : "No hay equipos con versión afectada"}
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${cls}`}>
+      <Icono size={14} /> {generando === tipo ? "Generando…" : tipo}
+    </button>
+  );
+  return (
+    <>
+      {boton("Excel", FileSpreadsheet, exportarAfectadosExcel, "border-emerald-600 text-emerald-700 hover:bg-emerald-50")}
+      {boton("PDF", FileText, exportarAfectadosPdf, "border-red-600 text-red-700 hover:bg-red-50")}
+    </>
+  );
+}
+
 // Marcar como mitigado (verde o amarillo) exige evidencia; el backend lo valida igual.
 const CON_EVIDENCIA = new Set(["MITIGADO", "MITIGADO_TEMPORAL"]);
 
 export const EVENTOS = {
   IMPORTACION: "Importación", CREACION: "Alta manual", CORRELACION_AUTOMATICA: "Correlación con el inventario", EDICION: "Edición", ESTADO_MANUAL: "Cambio de estado", CAMBIO_ESTADO: "Cambio de estado (anterior)",
-  ELIMINACION: "Eliminación", CORRELACION: "Revisión de correlación", SINCRONIZACION: "Actualizado desde archivo", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
+  ELIMINACION: "Eliminación", CORRELACION: "Revisión de correlación", SINCRONIZACION: "Actualizado desde archivo", EVIDENCIA: "Evidencia de un equipo", MIGRACION_ESTADO: "Cambio al semáforo de 4 estados",
 };
 export const eventoLabel = (e) => EVENTOS[e] ?? (e?.startsWith("VERIFICACION:") ? `Verificación · ${e.split(":")[1].toLowerCase().replaceAll("_", " ")}` : e);
 
@@ -124,6 +156,7 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({});
+  const [evidencia, setEvidencia] = useState(null); // equipo con el apartado de evidencia abierto
   const [verif, setVerif] = useState({ estado: "", evidencia: "", comentario: "" });
 
   const load = useCallback(() => {
@@ -378,29 +411,35 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
             </Section>
 
             <Section title={`Activos correlacionados (${data.activos.length})`}
-              right={!soloLectura && (
-                <button type="button" disabled={!!busy} title="Lee otra vez el aviso del fabricante y compara los equipos del inventario"
-                  onClick={() => run("comparar", () => compararCve(item.id), (r) => r.aviso ?? "Equipos comparados de nuevo con las versiones afectadas.")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  <RefreshCw size={14} className={busy === "comparar" ? "animate-spin" : ""} /> {busy === "comparar" ? "Comparando…" : "Volver a comparar"}
-                </button>
+              right={(
+                <div className="flex flex-wrap justify-end gap-2">
+                  <ExportarAfectados cve={item} activos={data.activos} onError={setError} />
+                  {!soloLectura && (
+                    <button type="button" disabled={!!busy} title="Lee otra vez el aviso del fabricante y compara los equipos del inventario"
+                      onClick={() => run("comparar", () => compararCve(item.id), (r) => r.aviso ?? "Equipos comparados de nuevo con las versiones afectadas.")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                      <RefreshCw size={14} className={busy === "comparar" ? "animate-spin" : ""} /> {busy === "comparar" ? "Comparando…" : "Volver a comparar"}
+                    </button>
+                  )}
+                </div>
               )}>
               {data.activos.length === 0 ? (
                 <p className="text-sm text-slate-500">Sin activos relacionados en el seguimiento.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
+                  {data.activos.some((a) => CONFIANZA[a.confianza]) && (
                     <p className="mb-2 text-xs text-slate-500">
-                      Los marcados «Inventario (automático)» se compararon con las versiones afectadas del CVE. «Afectado»:
-                      su versión está entre las afectadas o es más antigua que ellas. «No afectado»: ya tiene la corrección o el
-                      fabricante lo descarta. «Por confirmar»: la información publicada no alcanza para decidir.
+                      Cada equipo se compara con las versiones afectadas del CVE. «Afectado»:
+                      su versión está entre las afectadas. «No afectado»: ya tiene la corrección o el fabricante lo descarta.
+                      «Por confirmar»: su versión es más antigua que las afectadas o la información publicada no alcanza para
+                      decidir; con «Evidencia» puedes registrar lo que averigües y dejar la etiqueta que corresponda.
                     </p>
                   )}
-                  {data.activos.some((a) => a.fuente_deteccion === FUENTE_AUTOMATICA) && (
+                  {data.activos.some((a) => CONFIANZA[a.confianza]) && (
                     <p className="mb-2 flex flex-wrap gap-2 text-xs font-semibold">
                       {Object.entries(CONFIANZA).map(([k, [texto, cls]]) => (
                         <span key={k} className={`rounded-full px-2 py-0.5 ${cls}`}>
-                          {texto}: {data.activos.filter((a) => a.fuente_deteccion === FUENTE_AUTOMATICA && a.confianza === k).length}
+                          {texto}: {data.activos.filter((a) => a.confianza === k).length}
                         </span>
                       ))}
                     </p>
@@ -411,7 +450,8 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
                     </thead>
                     <tbody>
                       {data.activos.map((a) => (
-                        <tr key={a.id} className="border-t border-slate-100" title={a.justificacion ?? ""}>
+                        <Fragment key={a.id}>
+                        <tr className="border-t border-slate-100" title={a.justificacion ?? ""}>
                           <td className="px-2 py-1.5">
                             {/* El nombre abre el equipo en el inventario, filtrado por el producto; «Regresar al CVE» vuelve aquí. */}
                             {a.en_inventario ? (
@@ -434,20 +474,41 @@ export default function CveDrawer({ cveId, onClose, onChanged, onDeleted }) {
                           <td className="px-2 py-1.5 text-slate-600">{show(a.producto_detectado)}</td>
                           <td className="px-2 py-1.5 text-slate-600">{show(a.version_detectada)}</td>
                           <td className="px-2 py-1.5">
-                            {a.fuente_deteccion === FUENTE_AUTOMATICA ? (
+                            {CONFIANZA[a.confianza] ? (
                               <>
                                 <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                  (CONFIANZA[a.confianza] ?? CONFIANZA.POR_VALIDAR)[1]}`}>
-                                  {(CONFIANZA[a.confianza] ?? CONFIANZA.POR_VALIDAR)[0]}
+                                  CONFIANZA[a.confianza][1]}`}>
+                                  {CONFIANZA[a.confianza][0]}
                                 </span>
-                                <span className="block text-[11px] text-slate-500">Inventario (automático)</span>
+                                <span className="block text-[11px] text-slate-500">
+                                  {a.fuente_deteccion === FUENTE_AUTOMATICA ? FUENTE_AUTOMATICA : "Seguimiento (Excel de CVEs)"}
+                                </span>
                                 {a.justificacion && <span className="block max-w-xs text-[11px] text-slate-500">{a.justificacion}</span>}
+                                {a.seguimiento?.length > 0 && (
+                                  <span className="block max-w-xs text-[11px] text-slate-500">También en el seguimiento: {a.seguimiento.join(", ")}</span>
+                                )}
                               </>
                             ) : (
                               <span className="text-[11px] text-slate-500">{a.fuente_deteccion ? a.fuente_deteccion : "Seguimiento (Excel)"}</span>
                             )}
+                            {((a.evidenciable && !soloLectura) || a.evidencias?.length > 0) && (
+                              <button type="button" aria-expanded={evidencia === a.id} onClick={() => setEvidencia(evidencia === a.id ? null : a.id)}
+                                className="mt-1 inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                                <Paperclip size={12} /> Evidencia{a.evidencias.length > 0 ? ` (${a.evidencias.length})` : ""}
+                              </button>
+                            )}
                           </td>
                         </tr>
+                        {evidencia === a.id && (
+                          <tr>
+                            <td colSpan={5} className="px-2 pb-3">
+                              <EvidenciaActivo cveId={item.id} activo={a} soloLectura={soloLectura}
+                                iguales={a.version_detectada ? data.activos.filter((x) => x.evidenciable && x.id !== a.id && x.version_detectada === a.version_detectada).length : 0}
+                                onChanged={(mensaje) => { setError(""); setNotice(mensaje); load(); }} />
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>

@@ -341,7 +341,8 @@ _OBSERVADAS = re.compile(
     r"[^\n]+ observadas en el inventario \(\d+ equipo\(s\)\)"
     r"(?:; (?:dentro del rango afectado: [\w./ …]+|ninguna dentro del rango afectado"
     r"(?: \(ramas distintas o sin soporte: validar aplicabilidad\))?))?"
-    r"(?:; más antiguas, se consideran afectadas: [\w./ …]+|; todas más antiguas que las afectadas, se consideran afectadas)?"
+    r"(?:; más antiguas, (?:se consideran afectadas|por confirmar): [\w./ …]+"
+    r"|; todas más antiguas que las afectadas, (?:se consideran afectadas|por confirmar))?"
     r"|[^\n]+: no se encontró en el inventario de activos expuestos")
 
 
@@ -366,10 +367,10 @@ def versiones_observadas(filas: List[dict], producto: str, rangos: List[dict]) -
         antiguas = [v for v in lista if v not in dentro and any(_mas_antigua(c, rangos) for c in versiones[v])]
         corta = lambda vs: " / ".join(vs[:8]) + (" …" if len(vs) > 8 else "")
         if len(antiguas) == len(lista):
-            return texto + "; todas más antiguas que las afectadas, se consideran afectadas"
+            return texto + "; todas más antiguas que las afectadas, por confirmar"
         texto += f"; dentro del rango afectado: {corta(dentro)}" if dentro else "; ninguna dentro del rango afectado"
         if antiguas:
-            texto += f"; más antiguas, se consideran afectadas: {corta(antiguas)}"
+            texto += f"; más antiguas, por confirmar: {corta(antiguas)}"
     return texto
 
 
@@ -459,9 +460,9 @@ def _superados(v: str, rangos: List[dict]) -> List[dict]:
 def _mas_antigua(v: str, rangos: List[dict]) -> Optional[str]:
     """La versión afectada más cercana cuando la instalada es más antigua que ella, o None.
 
-    Criterio de la empresa: una versión inferior a las vulnerables se toma como afectada, aunque el aviso no la
-    nombre (los fabricantes no suelen evaluar las ramas sin soporte). Vale también entre dos ramas (Java 19 con
-    21 afectada). No aplica si su rama ya tiene la corrección o si ya pasó todo lo afectado de su versión mayor."""
+    Criterio de la empresa: una versión inferior a las vulnerables queda por confirmar, porque el aviso no la nombra
+    (los fabricantes no suelen evaluar las ramas sin soporte); la resuelve el analista con evidencia. Vale también
+    entre dos ramas (Java 19 con 21 afectada). No aplica si su rama ya tiene la corrección o si ya pasó todo lo afectado de su versión mayor."""
     t = version_tupla(v)
     if not t or not rangos or _rango_afectado(v, rangos) or _superados(v, rangos):
         return None
@@ -549,8 +550,8 @@ def _segun_plataforma(paquete: str, producto: str, plataformas: List[dict]) -> O
         nuevos = sorted({int(p["mayor"]) for p in plataformas if p["afectado"] and int(p["mayor"]) > int(el)})
         if nuevos:
             lista = " y ".join(filter(None, [", ".join(map(str, nuevos[:-1])), str(nuevos[-1])]))
-            return EN_RANGO, (f"Este equipo se considera afectado: tiene {producto} {paquete} en Red Hat {el}, un sistema más "
-                              f"antiguo que los publicados como afectados (Red Hat {lista}). El fabricante no indica nada sobre Red Hat {el}.")
+            return POR_VALIDAR, (f"{duda} Red Hat {el} es un sistema más antiguo que los publicados como afectados "
+                                 f"(Red Hat {lista}) y el fabricante no indica nada sobre él.")
         return POR_VALIDAR, f"{duda} el fabricante no indica nada sobre Red Hat {el}."
     if not any(p["afectado"] for p in suyas):
         return NO_AFECTADO, f"{no_vulnerable} Según el fabricante, Red Hat {el} no está afectado."
@@ -580,8 +581,8 @@ def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict
                              plataformas: Optional[List[dict]] = None, trama: Optional[str] = None) -> List[dict]:
     """Un activo por equipo que tiene el producto, con su IP y versión(es).
 
-    confianza: EN_RANGO (afectado: dentro del rango o más antigua que él), NO_AFECTADO (el fabricante lo descarta para su sistema o ya tiene la
-    corrección) o POR_VALIDAR (la información publicada no alcanza para decidir). Si el equipo tiene varios
+    confianza: EN_RANGO (afectado: dentro del rango), NO_AFECTADO (el fabricante lo descarta para su sistema o ya tiene la
+    corrección) o POR_VALIDAR (la información publicada no alcanza para decidir, o la versión es más antigua que las afectadas). Si el equipo tiene varios
     paquetes, manda el peor resultado. La justificación dice siempre por qué."""
     por_equipo: Dict[str, dict] = {}
     for f, v in versiones_del_producto(filas, producto):
@@ -613,8 +614,8 @@ def activos_desde_inventario(filas: List[dict], producto: str, rangos: List[dict
                 elif superado:
                     r = NO_AFECTADO, f"{relacion}, pero está con una versión no vulnerable ({v}), posterior a las afectadas ({superado})."
                 elif antigua:
-                    r = EN_RANGO, (f"Este equipo se considera afectado: tiene {producto} {v}, una versión más antigua que la "
-                                   f"{antigua}, publicada como afectada.")
+                    r = POR_VALIDAR, (f"{relacion} {v}, pero falta confirmar si es vulnerable: es una versión más antigua que "
+                                      f"la {antigua}, publicada como afectada, y el aviso no dice nada sobre ella.")
                 elif rangos:
                     r = POR_VALIDAR, (f"{relacion} versión {v}, pero falta confirmar si es vulnerable: esa versión no aparece "
                                       "en los rangos publicados.")
@@ -640,6 +641,9 @@ def _en_rango(v: str, r: dict) -> bool:
     t = version_tupla(v)
     if r.get("desde"):
         d = version_tupla(r["desde"])
+        # Una sola versión publicada («17.0.21.0.3»): «17.0.21» es la misma, escrita más corta.
+        if r["desde"] == r.get("hasta") and len(t) >= 3 and d[:len(t)] == t:
+            return True
         if t < d or (r.get("desde_excluye") and t == d):
             return False
     if r.get("hasta"):

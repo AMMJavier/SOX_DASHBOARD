@@ -28,7 +28,7 @@ ARCHIVO_TABLE = "expuestos_cve_auditoria_archivo"
 # Eventos que se muestran como historial de cambios: solo cambios sobre un CVE que ya existía.
 # El alta (CREACION, IMPORTACION), la correlación automática y la migración de estados se siguen
 # guardando en la auditoría, pero no son cambios: el CVE recién cargado no tenía un «antes».
-EVENTOS_HISTORIAL = ("EDICION", "ESTADO_MANUAL", "CORRELACION", "SINCRONIZACION", "ELIMINACION")
+EVENTOS_HISTORIAL = ("EDICION", "ESTADO_MANUAL", "CORRELACION", "SINCRONIZACION", "EVIDENCIA", "ELIMINACION")
 EVENTOS_REGISTRO = ("CREACION", "IMPORTACION")
 
 # Orden de urgencia: rojo, naranja, amarillo, verde.

@@ -10,15 +10,17 @@ from auth.dependencies import get_current_user
 from database.assets_database import get_assets_db
 from models import Usuario
 from services.activos_expuestos.repository import (
-    COLUMNS, FIELD_LIMITS, TABLE, build_filters, clean_value, equipo_key, log_events, publicaciones, resumen, rows,
+    COLUMNS, ES_BAJA_SQL, FIELD_LIMITS, TABLE, build_filters, clean_value, equipo_key, log_events, publicaciones, resumen, rows,
 )
 
+from services.activos_expuestos import evidencias
 from services.activos_expuestos.correlacion import correlacionar_seguro
 from .common import db_error
 
 router = APIRouter()
 
 CON_SIN = "^(con|sin)$"
+COMENTARIO = "^(con|sin|baja)$"  # baja = equipos dados de baja
 
 
 @router.get("/inventario")
@@ -28,7 +30,7 @@ def listar(
     tipo: Optional[str] = Query(default=None, max_length=100),
     waf: Optional[str] = Query(default=None, pattern=CON_SIN),
     dominio: Optional[str] = Query(default=None, pattern=CON_SIN),
-    comentario: Optional[str] = Query(default=None, pattern=CON_SIN),
+    comentario: Optional[str] = Query(default=None, pattern=COMENTARIO),
     aplicacion: Optional[str] = Query(default=None, max_length=500),
     version: Optional[str] = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
@@ -83,7 +85,7 @@ def _distintos(db: Session, campo: str, where: str, params: dict) -> list:
 
 
 # Datos del equipo que se repiten en cada una de sus aplicaciones.
-EQUIPO_FIELDS = ("equipo", "dominio", "ip_waf", "ip_publica", "ip_principal")
+EQUIPO_FIELDS = ("equipo", "dominio", "ip_waf", "ip_publica", "ip_principal", "comentario")
 
 
 @router.get("/inventario/equipos")
@@ -92,7 +94,7 @@ def listar_equipos(
     waf: Optional[str] = Query(default=None, pattern=CON_SIN),
     dominio: Optional[str] = Query(default=None, pattern=CON_SIN),
     tipo: Optional[str] = Query(default=None, max_length=100),
-    comentario: Optional[str] = Query(default=None, pattern=CON_SIN),
+    comentario: Optional[str] = Query(default=None, pattern=COMENTARIO),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_assets_db),
@@ -116,7 +118,13 @@ def listar_equipos(
                    COUNT(*) AS registros,
                    COUNT(NULLIF(TRIM(t.aplicacion), '')) AS aplicaciones,
                    COUNT(DISTINCT COALESCE(t.dominio, '') || chr(31) || COALESCE(t.ip_waf, '') || chr(31)
-                         || COALESCE(t.ip_publica, '') || chr(31) || COALESCE(t.ip_principal, '')) AS variantes
+                         || COALESCE(t.ip_publica, '') || chr(31) || COALESCE(t.ip_principal, '')) AS variantes,
+                   -- Comentario del equipo: el que comparten todas sus filas. Los de una sola aplicación
+                   -- se ven en «Ver aplicaciones» y aquí solo se cuentan.
+                   CASE WHEN COUNT(DISTINCT COALESCE(TRIM(t.comentario), '')) = 1
+                        THEN NULLIF(MIN(TRIM(t.comentario)), '') END AS comentario,
+                   COUNT(NULLIF(TRIM(t.comentario), '')) AS comentadas,
+                   {ES_BAJA_SQL} AS dado_de_baja
             FROM {TABLE} t JOIN f ON LOWER(TRIM(t.equipo)) = f.clave
             GROUP BY f.clave, f.coincidencias
             ORDER BY f.clave LIMIT :limit OFFSET :offset""",
@@ -126,7 +134,7 @@ def listar_equipos(
         raise db_error(exc)
 
     for r in items:
-        for k in ("coincidencias", "registros", "aplicaciones", "variantes"):
+        for k in ("coincidencias", "registros", "aplicaciones", "variantes", "comentadas"):
             r[k] = int(r[k] or 0)
         r["publicaciones"] = publicaciones(r["dominio"], r["ip_waf"], r["ip_publica"])
     return {"total": int(total or 0), "page": page, "page_size": page_size, "items": items, "resumen": tarjetas}
@@ -138,7 +146,7 @@ def editar_equipo(
     db: Session = Depends(get_assets_db),
     current: Usuario = Depends(get_current_user),
 ):
-    """Edita equipo, dominio, IP WAF, IP pública e IP principal en todas las filas del equipo.
+    """Edita equipo, dominio, IP WAF, IP pública, IP principal y comentario en todas las filas del equipo.
 
     Cuerpo: {"equipo_actual": "...", "cambios": {"dominio": "...", ...}}. Cada campo que
     cambia queda una vez en el historial (no una vez por aplicación)."""
@@ -176,6 +184,8 @@ def editar_equipo(
             "valor_anterior": " / ".join(sorted({r[f] or "" for r in before})) or None, "valor_nuevo": v,
         } for f, v in changes.items()])
         correlacion = None
+        if "equipo" in changes:
+            evidencias.renombrar(db, before[0]["equipo"], equipo)
         if {"equipo", "ip_principal"} & set(changes):
             correlacion = correlacionar_seguro(db, current.username, "Edición del equipo",
                                                equipos=[before[0]["equipo"], equipo])

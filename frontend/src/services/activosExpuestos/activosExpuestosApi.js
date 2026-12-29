@@ -1,10 +1,12 @@
+import { saveAs } from "file-saver";
+
 import { authenticatedFetch, API_BASE_URL } from "../apiFetch";
 
 // Endpoints del backend: backend/routes/activos_expuestos
 // Tabla: public.aplicaciones_expuestas_activos
 const BASE_URL = `${API_BASE_URL}/activos-expuestos`;
 
-async function request(endpoint, options = {}) {
+async function pedir(endpoint, options = {}) {
   const response = await authenticatedFetch(`${BASE_URL}${endpoint}`, {
     ...options,
     headers: { Accept: "application/json", ...options.headers },
@@ -23,8 +25,10 @@ async function request(endpoint, options = {}) {
     }
     throw new Error(detail);
   }
-  return response.json();
+  return response;
 }
+
+const request = async (endpoint, options) => (await pedir(endpoint, options)).json();
 
 function buildQuery(params = {}) {
   const query = new URLSearchParams();
@@ -129,6 +133,21 @@ export const compararCve = (id) => request(`/cves/${id}/comparar`, jsonBody("POS
 
 /** POST /activos-expuestos/cves/{id}/estado — estado, comentario (motivo), evidencia si es mitigado. */
 export const cambiarEstadoCve = (id, body) => request(`/cves/${id}/estado`, jsonBody("POST", body));
+
+/** POST /activos-expuestos/cves/{id}/evidencias — comentario, enlace y/o archivo de un equipo por confirmar. */
+export function agregarEvidenciaCve(cveId, datos) {
+  const form = new FormData();
+  Object.entries(datos).forEach(([k, v]) => { if (v !== null && v !== "") form.append(k, v); });
+  return request(`/cves/${cveId}/evidencias`, { method: "POST", body: form });
+}
+
+/** GET /activos-expuestos/cves/evidencias/{id}/descargar */
+export async function descargarEvidenciaCve(evidencia) {
+  saveAs(await (await pedir(`/cves/evidencias/${evidencia.id}/descargar`)).blob(), evidencia.nombre_archivo);
+}
+
+/** DELETE /activos-expuestos/cves/evidencias/{id} — lo que decía queda en el historial del CVE. */
+export const quitarEvidenciaCve = (id) => request(`/cves/evidencias/${id}`, { method: "DELETE" });
 
 /** POST /activos-expuestos/cves/{id}/correlacion — correlacion_estado, aplicabilidad, motivo. */
 export const revisarCorrelacionCve = (id, body) => request(`/cves/${id}/correlacion`, jsonBody("POST", body));

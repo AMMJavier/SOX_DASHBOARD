@@ -62,7 +62,7 @@ function buildCards(r) {
       detail: [
         { label: "Con WAF", dot: "bg-cyan-500", value: r?.aplicaciones?.con_waf, params: { waf: "con" } },
         { label: "Sin WAF", dot: "bg-red-500", value: r?.aplicaciones?.sin_waf, params: { waf: "sin" } },
-        { label: "Con comentario", dot: "bg-amber-400", value: r?.aplicaciones?.con_comentario, params: { comentario: "con" } },
+        { label: "Dados de baja", dot: "bg-amber-400", value: r?.equipos?.dados_de_baja, params: { comentario: "baja" } },
         { label: "Sin comentario", dot: "bg-slate-300", value: r?.aplicaciones?.sin_comentario, params: { comentario: "sin" } },
       ],
     },
@@ -192,7 +192,7 @@ export default function Inventario() {
           <p className="mt-2 text-sm text-slate-500">
             {vistaApps
               ? "Aplicaciones instaladas en este equipo. Haz clic en una fila para editarla o eliminarla."
-              : "Un equipo por fila con sus dominios. «Ver aplicaciones» abre lo instalado en el equipo; el lápiz edita dominio, WAF e IPs."}
+              : "Un equipo por fila con sus dominios. «Ver aplicaciones» abre lo instalado en el equipo; el lápiz edita dominio, WAF, IPs y comentario."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

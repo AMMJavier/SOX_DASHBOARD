@@ -9,6 +9,7 @@ from typing import Dict, List
 from sqlalchemy import text
 
 from .cve_autocompletar import FUENTE_AUTOMATICA
+from . import evidencias
 from .cves import ACTIVOS_TABLE
 from .repository import TABLE, equipo_key, rows
 
@@ -51,14 +52,18 @@ def renombrados(antes: Dict[str, dict], ahora: Dict[str, dict]) -> Dict[str, str
         propios = []
         for n in entran:
             comunes = len(apps & set(ahora[n]["apps"]))
-            misma_ip = bool(ip) and ip == _norm(ahora[n]["red"]["ip_principal"])
             casi_todas = len(apps) >= 5 and comunes >= 0.9 * len(apps)
+            # Un comentario en lugar de la IP («OCI - confirmar con GAS») lo comparten equipos distintos: exige más.
+            misma_ip = bool(ip) and ip == _norm(ahora[n]["red"]["ip_principal"]) and (casi_todas or any(ch.isdigit() for ch in ip))
             # Si el nombre anterior sigue en el archivo se exige más: misma IP y casi todas las aplicaciones.
             if (misma_ip and casi_todas) if v in ahora else (casi_todas or (misma_ip and comunes)):
                 propios.append((misma_ip, comunes, v, n))
+        # Si alguno tiene su misma IP, los demás no cuentan (solo comparten el nodo).
+        if any(c[0] for c in propios):
+            propios = [c for c in propios if c[0]]
         # Sin la misma IP solo vale si hay un único candidato: un nodo que está detrás de varias
         # publicaciones no pasó a llamarse como una de ellas.
-        if len(propios) > 1 and not any(c[0] for c in propios):
+        elif len(propios) > 1:
             continue
         candidatos += propios
     pares, usados = {}, set()
@@ -146,6 +151,7 @@ def renombrar_en_cves(db, comparacion: dict) -> int:
                 SELECT 1 FROM {ACTIVOS_TABLE} b WHERE b.cve_id = a.cve_id AND LOWER(TRIM(b.equipo)) = :clave
                   AND b.producto_detectado = a.producto_detectado)
             RETURNING a.id""", {"antes": v, "nuevo": comparacion["ahora"][n]["nombre"], "clave": n}))
+        evidencias.renombrar(db, v, comparacion["ahora"][n]["nombre"])
     return cambiados
 
 

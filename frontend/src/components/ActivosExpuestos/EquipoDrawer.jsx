@@ -9,9 +9,11 @@ const CAMPOS = [
   ["ip_waf", "IP WAF"],
   ["ip_publica", "IP pública"],
   ["ip_principal", "IP principal"],
+  ["comentario", "Comentario"],
 ];
+const LARGOS = new Set(["dominio", "comentario"]);
 
-/** Edita los datos de red de un equipo (se aplican a todas sus aplicaciones). */
+/** Edita los datos de red y el comentario de un equipo (se aplican a todas sus aplicaciones). */
 export default function EquipoDrawer({ equipo, onClose, onSaved }) {
   const [draft, setDraft] = useState(() => Object.fromEntries(CAMPOS.map(([k]) => [k, equipo[k] ?? ""])));
   const [saving, setSaving] = useState(false);
@@ -40,7 +42,10 @@ export default function EquipoDrawer({ equipo, onClose, onSaved }) {
     setError("");
     try {
       // Con datos distintos entre filas se envían todos los campos para unificarlos.
-      const body = equipo.variantes > 1 ? Object.fromEntries(CAMPOS.map(([k]) => [k, draft[k].trim()])) : cambios;
+      // El comentario solo va si se cambió: si no, borraría los comentarios propios de cada aplicación.
+      const body = equipo.variantes > 1
+        ? Object.fromEntries(CAMPOS.map(([k]) => [k, draft[k].trim()]).filter(([k]) => k !== "comentario" || k in cambios))
+        : cambios;
       const r = await updateEquipo(equipo.equipo, body);
       onSaved(r);
     } catch (err) {
@@ -81,10 +86,16 @@ export default function EquipoDrawer({ equipo, onClose, onSaved }) {
           {CAMPOS.map(([k, label]) => (
             <label key={k} className="block space-y-1">
               <span className="text-xs font-medium text-slate-500">{label}{k === "equipo" ? " *" : ""}</span>
-              {k === "dominio" ? (
-                <textarea rows={3} value={draft[k]} disabled={saving} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className={inputCls} />
+              {LARGOS.has(k) ? (
+                <textarea rows={k === "dominio" ? 3 : 2} maxLength={k === "comentario" ? 1000 : undefined} value={draft[k]} disabled={saving}
+                  placeholder={k === "comentario" ? "Ej.: DADO DE BAJA" : undefined} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className={inputCls} />
               ) : (
                 <input value={draft[k]} disabled={saving} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className={inputCls} />
+              )}
+              {k === "comentario" && !equipo.comentario && equipo.comentadas > 0 && (
+                <span className="block text-xs text-amber-700">
+                  {equipo.comentadas.toLocaleString("es-EC")} aplicaciones ya tienen su propio comentario: si escribes uno aquí, lo reemplaza en todas.
+                </span>
               )}
             </label>
           ))}

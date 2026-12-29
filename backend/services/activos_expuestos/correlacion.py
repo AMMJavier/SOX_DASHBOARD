@@ -5,11 +5,12 @@ Se ejecuta cada vez que entra o cambia algo:
 - Inventario: carga por Excel, alta, edición o eliminación de una aplicación, edición del equipo.
 
 Para cada CVE con producto (uno de la lista o, si no, su nombre tal cual) se buscan los equipos que lo tienen y se guardan como
-activos con fuente «Inventario (automático)»: EN_RANGO si está afectado (o es más antiguo que las versiones afectadas), NO_AFECTADO si el fabricante
-lo descarta para el sistema del equipo (o ya tiene la corrección), POR_VALIDAR si no se puede asegurar. La aplicabilidad de cada activo queda PENDIENTE (la confirma
+activos con fuente «Inventario (automático)»: EN_RANGO si está afectado, NO_AFECTADO si el fabricante
+lo descarta para el sistema del equipo (o ya tiene la corrección), POR_VALIDAR si no se puede asegurar (o si su versión es más antigua que las afectadas). La aplicabilidad de cada activo queda PENDIENTE (la confirma
 el analista). Nunca se tocan los activos que vinieron del Excel de seguimiento ni los ya revisados.
 """
 import json
+import re
 from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy import text
@@ -31,6 +32,12 @@ def _cves(db, cve_ids: Optional[List[int]]) -> List[dict]:
         {"ids": list(cve_ids)} if cve_ids is not None else {})
 
 
+def _otro_servidor(ip_seguimiento: Optional[str], ip_inventario: Optional[str]) -> bool:
+    """El mismo nombre con otra IP (o con un comentario como «OCI - confirmar con GAS») no es el equipo del seguimiento."""
+    una, otra = (ip_seguimiento or "").strip(), (ip_inventario or "").strip()
+    return bool(una and otra) and una not in re.split(r"[;,\s]+", otra)
+
+
 def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]] = None,
                   equipos: Optional[Iterable[str]] = None) -> Dict:
     """Agrega, actualiza o retira los activos automáticos. No hace commit (va en la misma transacción).
@@ -50,7 +57,7 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
     # Activos ya vinculados a estos CVEs (para no duplicar ni pisar los del Excel o los revisados).
     existentes: Dict[int, Dict[str, dict]] = {}
     for a in rows(db, f"""
-            SELECT id, cve_id, equipo, producto_detectado, version_detectada, confianza, justificacion,
+            SELECT id, cve_id, equipo, ip, producto_detectado, version_detectada, confianza, justificacion,
                    aplicabilidad, fuente_deteccion
             FROM {ACTIVOS_TABLE} WHERE cve_id = ANY(:ids)""", {"ids": [c["id"] for c in cves]}):
         existentes.setdefault(a["cve_id"], {})[equipo_key(a["equipo"]) + "|" + (a["fuente_deteccion"] or "")] = dict(a)
@@ -83,7 +90,7 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
         if claves is not None:
             calculados = [a for a in calculados if equipo_key(a["equipo"]) in claves]
         ya = existentes.get(c["id"], {})
-        manuales = {k.split("|", 1)[0] for k, a in ya.items() if a["fuente_deteccion"] != FUENTE}
+        manuales = {k.split("|", 1)[0]: a.get("ip") for k, a in ya.items() if a["fuente_deteccion"] != FUENTE}
         automaticos = {k.split("|", 1)[0]: a for k, a in ya.items() if a["fuente_deteccion"] == FUENTE}
 
         nuevos, actualizados, retirados = [], [], []
@@ -91,7 +98,7 @@ def correlacionar(db, usuario: str, motivo: str, cve_ids: Optional[Iterable[int]
         for a in calculados:
             k = equipo_key(a["equipo"])
             vistos.add(k)
-            if k in manuales:
+            if k in manuales and not _otro_servidor(manuales[k], a["ip"]):
                 continue  # ya lo trae el Excel de seguimiento
             previo = automaticos.get(k)
             if previo is None:

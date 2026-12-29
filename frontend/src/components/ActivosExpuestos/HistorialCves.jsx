@@ -18,6 +18,7 @@ const EVENTOS = {
   ESTADO_MANUAL: "bg-violet-100 text-violet-700",
   CORRELACION: "bg-sky-100 text-sky-700",
   SINCRONIZACION: "bg-slate-100 text-slate-700",
+  EVIDENCIA: "bg-teal-100 text-teal-700",
   ELIMINACION: "bg-red-100 text-red-700",
 };
 

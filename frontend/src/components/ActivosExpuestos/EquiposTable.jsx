@@ -23,18 +23,30 @@ function Waf({ p }) {
   return p.con_waf ? <span className="text-slate-700">{p.ip_waf}</span> : <Badge color="red">Sin WAF</Badge>;
 }
 
+// Comentario del equipo (el mismo en todas sus filas); la baja va como etiqueta.
+function Comentario({ e }) {
+  if (e.comentario) {
+    return e.dado_de_baja
+      ? <Badge color="slate">{e.comentario}</Badge>
+      : <p className="min-w-40 max-w-xs whitespace-pre-line break-words text-slate-700">{e.comentario}</p>;
+  }
+  return e.comentadas > 0
+    ? <span className="text-xs text-slate-500" title="Se ven en «Ver aplicaciones»">{fmt(e.comentadas)} aplicaciones con comentario</span>
+    : <Vacio />;
+}
+
 /**
  * Inventario principal: un equipo por fila. Si el equipo publica varios dominios, cada uno va en
  * su propia línea con su IP WAF e IP pública; equipo, IP principal, aplicaciones y editar se comparten.
  */
 export default function EquiposTable({ items, loading, busqueda, onOpen, onEdit, emptyMessage }) {
-  const cols = 7;
+  const cols = 8;
   return (
     <ScrollX className="overflow-clip rounded-2xl border border-slate-200 bg-white">
       <table className="min-w-full text-sm">
         <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-slate-500 shadow-[0_1px_0_#e2e8f0]">
           <tr>
-            {["Equipo", "Dominio", "IP WAF", "IP pública", "IP principal", "Aplicaciones", ""].map((h, i) => (
+            {["Equipo", "Dominio", "IP WAF", "IP pública", "IP principal", "Comentario", "Aplicaciones", ""].map((h, i) => (
               <th key={i} className="whitespace-nowrap px-4 py-3 font-bold">{h}</th>
             ))}
           </tr>
@@ -63,6 +75,7 @@ export default function EquiposTable({ items, loading, busqueda, onOpen, onEdit,
                 {i === 0 && (
                   <>
                     <td rowSpan={span} className="whitespace-nowrap px-4 py-3 text-slate-700">{e.ip_principal || <Vacio />}</td>
+                    <td rowSpan={span} className="px-4 py-3"><Comentario e={e} /></td>
                     <td rowSpan={span} className="px-4 py-3">
                       <button type="button" onClick={() => onOpen(e)}
                         title="Ver aplicaciones, versiones, fabricante, tipo, ruta y comentario de este equipo"
@@ -75,7 +88,7 @@ export default function EquiposTable({ items, loading, busqueda, onOpen, onEdit,
                     </td>
                     <td rowSpan={span} className="px-2 py-3">
                       <button type="button" onClick={() => onEdit(e)} aria-label={`Editar ${e.equipo}`}
-                        title="Editar equipo, dominio, IP WAF e IPs"
+                        title="Editar equipo, dominio, IP WAF, IPs y comentario"
                         className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-rose-600">
                         <Pencil size={16} />
                       </button>
