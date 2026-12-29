@@ -46,6 +46,11 @@ export function getInventoryOptions({ plataforma = "", tipo = "", ciudad = "", l
   return request("/inventory/options", { plataforma, tipo, ciudad, localidad });
 }
 
+// Filtro "Buscar por campo": clase del campo (lista, texto, fecha, numero) y sus valores si es una lista.
+export function getInventoryFieldValues(campo) {
+  return request("/inventory/field-values", { campo });
+}
+
 // Edición del activo por ID, sin modificar otros registros del inventario.
 export async function updateInventoryDevice(deviceId, changes) {
   const url = new URL(`${API_BASE}/inventory/${encodeURIComponent(deviceId)}`, window.location.origin);

@@ -20,7 +20,7 @@ import {
   FileText,
 } from "lucide-react";
 
-import { deleteInventoryDevice, getAllInventory, getInventory, getInventoryOptions, updateInventoryDevice } from "../../services/assets/catalog";
+import { deleteInventoryDevice, getAllInventory, getInventory, getInventoryOptions, getInventoryFieldValues, updateInventoryDevice } from "../../services/assets/catalog";
 import { exportInventoryExcel, exportInventoryPdf } from "../../utils/assets/exportInventory";
 import { todayEcuador } from "../../utils/dateTime";
 import { readStoredUser } from "../../services/authSession";
@@ -87,11 +87,19 @@ const EOS_SIN_DEFINIR = "2099-12-31";
 const PICK_GROUPS = { total: "Inventario total", fisico: "Hardware Físico", virtual: "Hardware Virtual", suscripciones: "Suscripciones" };
 // Nombre legible de cada filtro para el encabezado de las exportaciones.
 const FILTER_LABELS = {
-  q: "Búsqueda", eos_fecha: "Fecha EOS", serial: "Serial", plataforma: "Plataforma", tipo: "Tipo",
+  q: "Búsqueda", eos_fecha: "Fecha EOS", plataforma: "Plataforma", tipo: "Tipo",
   ciudad: "Ciudad", localidad: "Localidad", modelo: "Modelo", eos: "Estado EOS",
 };
 const EOS_LABELS = { vencido: "EOS vencidos", generico: "EOS genéricos", vigente: "EOS vigentes" };
-const EMPTY_FILTERS = { q: "", eos_fecha: "", serial: "", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
+// Buscar por campo: cualquier columna de la tabla. campo_modo: contiene (texto), igual (lista) o vacio (sin dato).
+const FIELD_LABELS = Object.fromEntries(FIELDS);
+const SIN_DATO = "__vacio__"; // valor interno de la opción (Vacío) de las listas
+const fieldFilterParams = ({ campo, valor, campo_modo }) => {
+  if (!campo) return { campo: "", valor: "", campo_modo: "" };
+  if (valor === SIN_DATO) return { campo, valor: "", campo_modo: "vacio" };
+  return { campo, valor: valor.trim(), campo_modo };
+};
+const EMPTY_FILTERS = { q: "", eos_fecha: "", campo: "", valor: "", campo_modo: "contiene", plataforma: "", tipo: "", ciudad: "", localidad: "", modelo: "", eos: "" };
 
 // El guion es una representación visual de vacío, no un cambio auditable.
 const isBlankMarker = (value) =>
@@ -105,6 +113,9 @@ export default function Inventory() {
   const [filters, setFilters] = useState({ ...EMPTY_FILTERS });
   const [applied, setApplied] = useState({ ...EMPTY_FILTERS });
   const [options, setOptions] = useState({ plataforma: [], tipo: [], ciudad: [], localidad: [], modelo: [] });
+  // Cómo se busca el campo elegido en "Buscar por campo" y sus valores si es una lista.
+  const [fieldInfo, setFieldInfo] = useState({ campo: "", clase: "", valores: [] });
+  const [fieldError, setFieldError] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -162,6 +173,23 @@ export default function Inventory() {
     return () => { active = false; };
   }, [filters.plataforma, filters.tipo, filters.ciudad, filters.localidad, refresh]);
 
+  // Valores del campo elegido. Si fallan, se puede buscar escribiendo.
+  useEffect(() => {
+    const campo = filters.campo;
+    if (!campo) return undefined;
+    let active = true;
+    getInventoryFieldValues(campo)
+      .then((data) => ({ campo, clase: data.clase, valores: data.valores ?? [] }))
+      .catch(() => ({ campo, clase: "texto", valores: [] }))
+      .then((info) => {
+        if (!active) return;
+        setFieldInfo(info);
+        setFilters((current) => current.campo === campo
+          ? { ...current, campo_modo: info.clase === "lista" ? "igual" : "contiene" } : current);
+      });
+    return () => { active = false; };
+  }, [filters.campo, refresh]);
+
   useEffect(() => {
     let active = true;
     async function load() {
@@ -171,7 +199,7 @@ export default function Inventory() {
         const data = await getInventory({
           q: applied.q.trim(),
           eos_fecha: applied.eos_fecha.trim(),
-          serial: applied.serial,
+          ...fieldFilterParams(applied),
           plataforma: applied.plataforma,
           tipo: applied.tipo,
           ciudad: applied.ciudad,
@@ -216,6 +244,7 @@ export default function Inventory() {
     try {
       const params = {
         ...Object.fromEntries(Object.entries(applied).map(([key, value]) => [key, String(value ?? "").trim()])),
+        ...fieldFilterParams(applied),
         grupo: pick?.grupo,
         detalle: pick?.detalle,
       };
@@ -230,6 +259,7 @@ export default function Inventory() {
         ...Object.entries(FILTER_LABELS)
           .filter(([key]) => params[key])
           .map(([key, label]) => `${label}: ${key === "eos" ? EOS_LABELS[params.eos] || params.eos : params[key]}`),
+        ...(params.campo ? [`${FIELD_LABELS[params.campo]}: ${params.campo_modo === "vacio" ? "(Vacío)" : params.valor}`] : []),
         ...(pick?.grupo ? [`Tarjeta: ${PICK_GROUPS[pick.grupo]}`] : []),
         ...(pick?.detalle ? [`Detalle: ${SUMMARY_DETAIL.find(([key]) => key === pick.detalle)?.[1] ?? pick.detalle}`] : []),
       ].join(" | ");
@@ -251,9 +281,24 @@ export default function Inventory() {
   const updateFilter = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
   const submitSearch = (event) => {
     event.preventDefault();
+    if (filters.campo && !filters.valor.trim()) {
+      setFieldError(`Indica un valor para ${FIELD_LABELS[filters.campo]}.`);
+      return;
+    }
+    setFieldError("");
     setPage(1);
     setApplied({ ...filters });
   };
+  const changeField = (campo) => {
+    setFieldError("");
+    setFilters((current) => ({ ...current, campo, valor: "", campo_modo: "contiene" }));
+  };
+  const changeFieldValue = (valor) => {
+    setFieldError("");
+    updateFilter("valor", valor);
+  };
+  // Mientras llegan los datos del campo nuevo no se usan los del anterior.
+  const fieldClass = filters.campo && fieldInfo.campo === filters.campo ? fieldInfo.clase : "";
   const openDevice = (item) => {
     setSelected(item);
     setEditing(false);
@@ -368,6 +413,7 @@ export default function Inventory() {
 
   const clearFilters = () => {
     setPick(null);
+    setFieldError("");
     setFilters({ ...EMPTY_FILTERS });
     setApplied({ ...EMPTY_FILTERS });
     setPage(1);
@@ -481,12 +527,6 @@ export default function Inventory() {
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-violet-400" />
           </label>
           <label className="space-y-2">
-            <span className="text-xs font-medium text-slate-600">Serial exacto</span>
-            <input value={filters.serial} onChange={(e) => updateFilter("serial", e.target.value)}
-              placeholder="Filtrar por número de serie"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-violet-400" />
-          </label>
-          <label className="space-y-2">
             <span className="text-xs font-medium text-slate-600">Plataforma</span>
             <select value={filters.plataforma} onChange={(e) => updateFilter("plataforma", e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -494,6 +534,40 @@ export default function Inventory() {
               {options.plataforma.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
+          <div className="grid gap-4 rounded-xl border border-violet-200 bg-violet-50/40 p-3 md:col-span-2 md:grid-cols-2 xl:col-span-3">
+            <label className="space-y-2">
+              <span className="text-xs font-medium text-slate-600">Buscar por campo</span>
+              <select value={filters.campo} onChange={(e) => changeField(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                <option value="">Selecciona un campo de la tabla</option>
+                {FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="space-y-2">
+              <span className="text-xs font-medium text-slate-600">
+                {filters.campo ? `Valor de ${FIELD_LABELS[filters.campo]}` : "Valor"}
+              </span>
+              {fieldClass === "lista" ? (
+                <select value={filters.valor} onChange={(e) => changeFieldValue(e.target.value)}
+                  aria-describedby="inventory-field-error"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                  <option value="">Selecciona un valor</option>
+                  {fieldInfo.valores.map((value) => <option key={value} value={value}>{value}</option>)}
+                  <option value={SIN_DATO}>(Vacío)</option>
+                </select>
+              ) : (
+                <input key={filters.campo} value={filters.valor} onChange={(e) => changeFieldValue(e.target.value)}
+                  type={fieldClass === "fecha" ? "date" : fieldClass === "numero" ? "number" : "text"}
+                  {...(fieldClass === "numero" ? { min: 0, step: 1 } : {})}
+                  disabled={!fieldClass}
+                  aria-describedby="inventory-field-error"
+                  placeholder={!filters.campo ? "Primero elige un campo" : !fieldClass ? "Cargando..."
+                    : fieldClass === "numero" ? "Escribe el número exacto" : "Escribe el valor completo o una parte"}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-400 disabled:bg-slate-50" />
+              )}
+              <span id="inventory-field-error" aria-live="polite" className="block text-xs text-red-600">{fieldError}</span>
+            </label>
+          </div>
           <label className="space-y-2">
             <span className="text-xs font-medium text-slate-600">Tipo de dispositivo</span>
             <select value={filters.tipo} onChange={(e) => updateFilter("tipo", e.target.value)}

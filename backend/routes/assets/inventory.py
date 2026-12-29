@@ -28,13 +28,13 @@ ESTADO_LICENCIA = """CASE
         WHEN fecha_vencimiento_licencia IS NULL THEN NULL
         WHEN fecha_vencimiento_licencia >= (now() AT TIME ZONE 'America/Guayaquil')::date THEN 'Vigente'
         ELSE 'Vencida'
-    END AS estado_licencia"""
+    END"""
 SELECT_COLUMNS = f"""
     id, especialidad, plataforma, tipo, dispositivo, estado, soporte_fabricante, criticidad,
     infraestructura, ip, mask, gateway, mac, localidad, piso, lado, ciudad,
     so, version, firmware, fabricante, modelo, serial, licencia, eos, comentario, region,
     soporte_extendido, fecha_soporte_extendido,
-    fecha_vencimiento_licencia, {ESTADO_LICENCIA}, vence_blade, num_blades, cpu
+    fecha_vencimiento_licencia, {ESTADO_LICENCIA} AS estado_licencia, vence_blade, num_blades, cpu
 """
 
 
@@ -49,6 +49,86 @@ def _serialize(row) -> dict:
 # Orden de los filtros en cascada: cada lista solo muestra los valores que existen
 # con los filtros anteriores ya elegidos (Plataforma -> Tipo -> Ciudad -> Localidad -> Modelo).
 OPTION_FIELDS = ("plataforma", "tipo", "ciudad", "localidad", "modelo")
+
+
+# Filtro "Buscar por campo": columnas que muestra la tabla y cómo se comparan.
+# lista: valor exacto elegido de los que existen; texto: contiene; fecha y numero: valor exacto.
+CAMPOS_FILTRO = {
+    **dict.fromkeys((
+        "especialidad", "plataforma", "tipo", "fabricante", "modelo", "estado", "soporte_fabricante",
+        "soporte_extendido", "criticidad", "infraestructura", "mask", "localidad", "piso", "lado",
+        "ciudad", "region", "so", "version", "firmware", "estado_licencia",
+    ), "lista"),
+    **dict.fromkeys(("dispositivo", "ip", "mac", "serial", "licencia", "comentario"), "texto"),
+    **dict.fromkeys(("eos", "fecha_soporte_extendido", "fecha_vencimiento_licencia", "vence_blade"), "fecha"),
+    **dict.fromkeys(("id", "num_blades", "cpu"), "numero"),
+}
+# Con más valores distintos que estos, el campo se busca escribiendo en vez de con una lista.
+MAX_VALORES_LISTA = 500
+
+
+def _columna_filtro(campo: str) -> str:
+    """Expresión SQL de un campo ya validado contra CAMPOS_FILTRO."""
+    return f"({ESTADO_LICENCIA})" if campo == "estado_licencia" else campo
+
+
+def _condicion_campo(campo: str, valor: str, modo: str) -> tuple:
+    """Condición SQL y parámetros del filtro "Buscar por campo"."""
+    clase = CAMPOS_FILTRO.get(campo)
+    if clase is None:
+        raise HTTPException(status_code=422, detail="El campo elegido no existe en el inventario.")
+    columna = _columna_filtro(campo)
+    if modo == "vacio":
+        if campo == "eos":  # EOS nunca es NULL: sin definir se guarda como 2099-12-31.
+            return "eos = DATE '2099-12-31'", {}
+        if clase in ("fecha", "numero"):
+            return f"{columna} IS NULL", {}
+        return f"NULLIF(TRIM({columna}), '') IS NULL", {}
+    valor = valor.strip()
+    if not valor:
+        raise HTTPException(status_code=422, detail="Indica un valor para el campo elegido.")
+    if clase == "fecha":
+        try:
+            return f"{columna} = :campo_valor", {"campo_valor": normalize_eos(valor)}
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Fecha no reconocida en el filtro por campo.") from exc
+    if clase == "numero":
+        if not (valor.isascii() and valor.isdigit() and len(valor) <= 18):
+            raise HTTPException(status_code=422, detail="Este campo solo admite números enteros.")
+        return f"{columna} = :campo_valor", {"campo_valor": int(valor)}
+    if modo == "igual":
+        return f"UPPER(TRIM({columna})) = UPPER(:campo_valor)", {"campo_valor": valor}
+    # POSITION y no LIKE: "_" y "%" se buscan tal cual (son comunes en los hostnames).
+    return f"POSITION(UPPER(:campo_valor) IN UPPER({columna})) > 0", {"campo_valor": valor}
+
+
+@router.get("/inventory/field-values")
+def inventory_field_values(
+    campo: str = Query(max_length=40),
+    db: Session = Depends(get_assets_db),
+):
+    """Cómo se busca un campo y, si tiene pocos valores, la lista de los que existen en la base."""
+    clase = CAMPOS_FILTRO.get(campo)
+    if clase is None:
+        raise HTTPException(status_code=422, detail="El campo elegido no existe en el inventario.")
+    if clase != "lista":
+        return {"campo": campo, "clase": clase, "valores": []}
+    columna = _columna_filtro(campo)
+    try:
+        # Un solo valor aunque esté escrito con distintas mayúsculas (la búsqueda no las distingue).
+        valores = db.execute(text(f"""
+            SELECT MIN(TRIM({columna})) AS valor
+            FROM {TABLE}
+            WHERE NULLIF(TRIM({columna}), '') IS NOT NULL
+            GROUP BY UPPER(TRIM({columna}))
+            ORDER BY valor
+            LIMIT {MAX_VALORES_LISTA + 1}
+        """)).scalars().all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=500, detail="No fue posible cargar los valores del campo.") from exc
+    if len(valores) > MAX_VALORES_LISTA:
+        return {"campo": campo, "clase": "texto", "valores": []}
+    return {"campo": campo, "clase": "lista", "valores": valores}
 
 
 @router.get("/inventory/options")
@@ -103,6 +183,10 @@ def get_inventory(
     eos: Optional[str] = Query(default=None, pattern="^(vencido|generico|vigente)$"),
     # Fecha EOS exacta en cualquier formato de la carga: 2099/11/30, 30/11/2099, 30/nov/2099...
     eos_fecha: Optional[str] = Query(default=None, max_length=20),
+    # Buscar por campo: cualquier columna de la tabla (CAMPOS_FILTRO) y su valor.
+    campo: Optional[str] = Query(default=None, max_length=40),
+    valor: Optional[str] = Query(default=None, max_length=500),
+    campo_modo: str = Query(default="contiene", pattern="^(contiene|igual|vacio)$"),
     # Etiqueta clicada en las tarjetas del resumen: grupo (tarjeta) + detalle (etiqueta).
     # Filtra la tabla, pero no cambia los números de las tarjetas.
     grupo: Optional[str] = Query(default=None, pattern="^(total|fisico|virtual|suscripciones)$"),
@@ -144,6 +228,11 @@ def get_inventory(
     if serial and serial.strip():
         conditions.append("UPPER(TRIM(serial)) = :serial_exacto")
         params["serial_exacto"] = serial.strip().upper()
+
+    if campo:
+        condicion, valores = _condicion_campo(campo, valor or "", campo_modo)
+        conditions.append(condicion)
+        params.update(valores)
 
     if q and q.strip():
         conditions.append(f"""(
